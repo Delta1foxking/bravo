@@ -1,0 +1,57 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.0'
+          cache: 'yarn'
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Fix gradlew missing
+        run: |
+          ls -la android/
+          if [ ! -f android/gradlew ]; then
+            echo "gradlew missing - generating it"
+            cd android
+            gradle wrapper --gradle-version 8.8
+            cd ..
+          fi
+          chmod +x android/gradlew
+          ls -la android/gradlew
+
+      - name: Build Android Release APK
+        run: |
+          cd android
+          if ./gradlew tasks --all | grep -q "assembleProdRelease"; then
+            ./gradlew assembleProdRelease --stacktrace
+          else
+            echo "No prod flavor found, building normal release instead"
+            ./gradlew assembleRelease --stacktrace
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketPal-Custom-APK
+          path: |
+            android/app/build/outputs/apk/prod/release/*.apk
+            android/app/build/outputs/apk/release/*.apk
