@@ -1,0 +1,11 @@
+{
+  "name": "pocketpal-ai",
+  "version": "...",
+  "op-sqlite": {
+    "libsql": true,
+    "sqliteVec": true
+  },
+  "dependencies": {
+    ...
+  }
+}
