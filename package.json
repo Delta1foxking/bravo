@@ -1,4 +1,0 @@
-"op-sqlite": {
-  "libsql": true,
-  "sqliteVec": true
-}
