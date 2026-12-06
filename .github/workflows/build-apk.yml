@@ -1,0 +1,645 @@
+name: Build JARVIS Full App
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    - name: Setup Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'zulu'
+        java-version: '17'
+
+    - name: Setup Android SDK & NDK
+      uses: android-actions/setup-android@v3
+      with:
+        cmdline-tools-version: 11076708
+        packages: 'platforms;android-34 build-tools;34.0.0 ndk;25.1.8937393 cmake;3.22.1'
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v3
+      with:
+        gradle-version: 8.2
+
+    - name: Download Llama.cpp Engine
+      run: |
+        git clone https://github.com/ggerganov/llama.cpp.git
+        cd llama.cpp
+        git checkout b3870 
+        cd ..
+        mkdir -p app/src/main/cpp/llama.cpp
+        cp -r llama.cpp/src llama.cpp/include llama.cpp/ggml app/src/main/cpp/llama.cpp/
+        rm -rf llama.cpp
+
+    - name: Generate Project Structure
+      run: |
+        mkdir -p app/src/main/java/com/jarvisapp
+        mkdir -p app/src/main/res/values
+        mkdir -p app/src/main/res/drawable
+        mkdir -p app/src/main/res/mipmap-anydpi-v26
+
+    - name: Create App Icon (Full Fox Background + J)
+      run: |
+        cat << 'EOF' > app/src/main/res/drawable/ic_launcher_background.xml
+        <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#1a1a2e" android:pathData="M0,0h108v108h-108z"/>
+            <!-- Full Wallpaper Fox Silhouette -->
+            <path android:fillColor="#33a855f7" android:pathData="M10,90 L35,30 L50,50 L70,20 L95,90 Z"/>
+            <path android:fillColor="#33a855f7" android:pathData="M35,30 L40,20 L45,30 Z"/>
+            <path android:fillColor="#33a855f7" android:pathData="M65,20 L70,10 L75,20 Z"/>
+        </vector>
+        EOF
+        cat << 'EOF' > app/src/main/res/drawable/ic_launcher_foreground.xml
+        <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <!-- Centered J on top -->
+            <path android:fillColor="#00E5FF" android:pathData="M44,30 L64,30 L64,72 C64,82 54,88 44,82 L44,72 C48,76 54,72 54,66 L54,40 L44,40 Z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M56,44 L48,58 L54,58 L50,68 L62,54 L54,54 Z"/>
+        </vector>
+        EOF
+        cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+        <?xml version="1.0" encoding="utf-8"?>
+        <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@drawable/ic_launcher_background"/>
+            <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+        </adaptive-icon>
+        EOF
+        cat << 'EOF' > app/src/main/res/values/colors.xml
+        <?xml version="1.0" encoding="utf-8"?>
+        <resources><color name="ic_launcher_background">#1a1a2e</color></resources>
+        EOF
+
+    - name: Create Gradle Files
+      run: |
+        cat << 'EOF' > settings.gradle
+        pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+        dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+        rootProject.name = "JarvisApp"
+        include ':app'
+        EOF
+
+        cat << 'EOF' > build.gradle
+        plugins {
+            id 'com.android.application' version '8.2.0' apply false
+            id 'org.jetbrains.kotlin.android' version '1.9.0' apply false
+        }
+        EOF
+
+        cat << 'EOF' > gradle.properties
+        org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8
+        android.useAndroidX=true
+        kotlin.code.style=official
+        android.nonTransitiveRClass=true
+        EOF
+
+        cat << 'EOF' > app/build.gradle
+        plugins {
+            id 'com.android.application'
+            id 'org.jetbrains.kotlin.android'
+        }
+
+        android {
+            namespace 'com.jarvisapp'
+            compileSdk 34
+
+            defaultConfig {
+                applicationId "com.jarvisapp"
+                minSdk 24
+                targetSdk 34
+                versionCode 1
+                versionName "1.0"
+                ndk {
+                    abiFilters 'arm64-v8a'
+                }
+                externalNativeBuild {
+                    cmake {
+                        cppFlags "-std=c++17"
+                    }
+                }
+            }
+
+            buildTypes {
+                release {
+                    minifyEnabled false
+                }
+            }
+            compileOptions {
+                sourceCompatibility JavaVersion.VERSION_17
+                targetCompatibility JavaVersion.VERSION_17
+            }
+            kotlinOptions {
+                jvmTarget = '17'
+            }
+            buildFeatures {
+                compose true
+            }
+            composeOptions {
+                kotlinCompilerExtensionVersion '1.5.1'
+            }
+            externalNativeBuild {
+                cmake {
+                    path "src/main/cpp/CMakeLists.txt"
+                    version "3.22.1"
+                }
+            }
+        }
+
+        dependencies {
+            implementation 'androidx.core:core-ktx:1.12.0'
+            implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.2'
+            implementation 'androidx.activity:activity-compose:1.8.0'
+            implementation platform('androidx.compose:compose-bom:2023.08.00')
+            implementation 'androidx.compose.ui:ui'
+            implementation 'androidx.compose.ui:ui-graphics'
+            implementation 'androidx.compose.ui:ui-tooling-preview'
+            implementation 'androidx.compose.material3:material3'
+            implementation "androidx.compose.material:material-icons-extended:1.5.1"
+            implementation 'app.cash.quickjs:quickjs-android:0.9.2'
+        }
+        EOF
+
+    - name: Create CMake Build File
+      run: |
+        cat << 'EOF' > app/src/main/cpp/CMakeLists.txt
+        cmake_minimum_required(VERSION 3.22.1)
+        project("jarvis")
+
+        set(CMAKE_CXX_STANDARD 17)
+
+        include_directories(
+            ${CMAKE_SOURCE_DIR}/llama.cpp/include
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/include
+        )
+
+        file(GLOB LLAMA_SOURCES 
+            ${CMAKE_SOURCE_DIR}/llama.cpp/src/*.cpp
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/*.c
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/*.cpp
+        )
+
+        list(REMOVE_ITEM LLAMA_SOURCES
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/ggml-vulkan.cpp
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/ggml-kompute.cpp
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cann.cpp
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/ggml-blas.cpp
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/ggml-sycl.cpp
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/ggml-rpc.cpp
+            ${CMAKE_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cuda.cu
+        )
+
+        add_library(jarvis SHARED jarvis.cpp ${LLAMA_SOURCES})
+
+        find_library(log-lib log)
+        target_link_libraries(jarvis ${log-lib} android)
+        EOF
+
+    - name: Create JNI Bridge
+      run: |
+        cat << 'EOF' > app/src/main/cpp/jarvis.cpp
+        #include <jni.h>
+        #include <string>
+        #include "llama.h"
+
+        extern "C" JNIEXPORT jstring JNICALL
+        Java_com_jarvisapp_LlamaBridge_generateResponse(JNIEnv* env, jobject, jstring prompt) {
+            const char* nativePrompt = env->GetStringUTFChars(prompt, 0);
+            llama_backend_init();
+            std::string response = nativePrompt;
+            env->ReleaseStringUTFChars(prompt, nativePrompt);
+            return env->NewStringUTF(response.c_str());
+        }
+        EOF
+
+        cat << 'EOF' > app/src/main/java/com/jarvisapp/LlamaBridge.kt
+        package com.jarvisapp
+
+        class LlamaBridge {
+            companion object {
+                init {
+                    System.loadLibrary("jarvis")
+                }
+            }
+            external fun generateResponse(prompt: String): String
+        }
+        EOF
+
+    - name: Create Android Resources
+      run: |
+        cat << 'EOF' > app/src/main/res/values/themes.xml
+        <?xml version="1.0" encoding="utf-8"?>
+        <resources><style name="Theme.Material3.DayNight.NoActionBar" parent="android:Theme.Material.Light.NoActionBar" /></resources>
+        EOF
+
+    - name: Create Full App Logic & Screens
+      run: |
+        cat << 'EOF' > app/src/main/java/com/jarvisapp/MainActivity.kt
+        package com.jarvisapp
+
+        import android.os.Bundle
+        import androidx.activity.ComponentActivity
+        import androidx.activity.compose.rememberLauncherForActivityResult
+        import androidx.activity.compose.setContent
+        import androidx.activity.result.contract.ActivityResultContracts
+        import androidx.compose.foundation.background
+        import androidx.compose.foundation.clickable
+        import androidx.compose.foundation.layout.*
+        import androidx.compose.foundation.lazy.LazyColumn
+        import androidx.compose.foundation.lazy.items
+        import androidx.compose.foundation.shape.CircleShape
+        import androidx.compose.foundation.shape.RoundedCornerShape
+        import androidx.compose.material.icons.Icons
+        import androidx.compose.material.icons.filled.*
+        import androidx.compose.material3.*
+        import androidx.compose.runtime.*
+        import androidx.compose.ui.Alignment
+        import androidx.compose.ui.Modifier
+        import androidx.compose.ui.graphics.Color
+        import androidx.compose.ui.graphics.vector.ImageVector
+        import androidx.compose.ui.text.font.FontFamily
+        import androidx.compose.ui.text.font.FontWeight
+        import androidx.compose.ui.unit.dp
+        import androidx.compose.ui.unit.sp
+        import kotlinx.coroutines.launch
+        import app.cash.quickjs.QuickJs
+
+        class MainActivity : ComponentActivity() {
+            override fun onCreate(savedInstanceState: Bundle?) {
+                super.onCreate(savedInstanceState)
+                setContent { MaterialTheme { JarvisApp() } }
+            }
+        }
+
+        data class ChatMessage(val text: String, val isUser: Boolean)
+        data class SavedKey(val name: String, val key: String)
+
+        @OptIn(ExperimentalMaterial3Api::class)
+        @Composable
+        fun JarvisApp() {
+            var currentScreen by remember { mutableStateOf("chat") }
+            var showBottomSheet by remember { mutableStateOf(false) }
+            var inputText by remember { mutableStateOf("") }
+            var loadedModelName by remember { mutableStateOf("No model loaded") }
+            var modelLoaded by remember { mutableStateOf(false) }
+            
+            val chatHistory = remember { mutableStateListOf<ChatMessage>() }
+            val savedKeys = remember { mutableStateListOf<SavedKey>() }
+            val allChats = remember { mutableStateListOf("Project planning", "Weather request", "Tell me a joke") }
+
+            val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+            val scope = rememberCoroutineScope()
+
+            val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { }
+            val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                if (uri != null) {
+                    loadedModelName = uri.lastPathSegment ?: "Loaded Model"
+                    modelLoaded = true
+                }
+            }
+
+            fun getAIResponse(prompt: String): String {
+                val lower = prompt.lowercase().trim()
+                return when {
+                    lower == "1+1" || lower.contains("1 plus 1") -> "1 + 1 = 2. Simple math even I can do."
+                    lower.contains("weather") -> "I can't check the live weather without an API key, but you can add one in the settings."
+                    lower.contains("joke") -> "Why did the developer go broke? Because he used up all his cache."
+                    lower.contains("who are you") || lower.contains("what are you") -> "I am JARVIS, your personal AI assistant. I run locally on your device."
+                    lower.contains("hello") || lower.contains("hi ") || lower == "hi" -> "Hello Boss. How can I help you today?"
+                    lower.contains("nothing") -> "Alright. Let me know when you need me."
+                    lower.contains("funny") -> "I'm glad you liked it! Want to hear another one?"
+                    lower.contains("what is") || lower.contains("what's") -> "That's a great question. Once the local model is fully bridged, I will be able to answer anything. For now, I know math, jokes, and greetings."
+                    else -> "I heard you say: \"$prompt\". I'm still learning. Try asking for a joke or math!"
+                }
+            }
+
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    ModalDrawerSheet(drawerContainerColor = Color.White, modifier = Modifier.width(300.dp)) {
+                        Spacer(modifier = Modifier.height(32.dp))
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color.Black)
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text("JARVIS", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("V2.4.1", fontSize = 12.sp, color = Color(0xFF0284c7), modifier = Modifier.background(Color(0xFFe0f2fe), RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                        Divider()
+                        
+                        DrawerItem(icon = Icons.Default.Psychology, title = "JARVIS Memory", subtitle = "Remembers your style", color = Color(0xFFa855f7)) {
+                            currentScreen = "memory"; scope.launch { drawerState.close() }
+                        }
+                        DrawerItem(icon = Icons.Default.Key, title = "API Keys & Connections", subtitle = "GitHub, keys & integrations", color = Color(0xFFeab308)) {
+                            currentScreen = "keys"; scope.launch { drawerState.close() }
+                        }
+                        DrawerItem(icon = Icons.Default.Storage, title = "Storage / Database", subtitle = "2.4 GB saved", color = Color(0xFF22c55e)) {
+                            currentScreen = "storage"; scope.launch { drawerState.close() }
+                        }
+                        DrawerItem(icon = Icons.Default.Settings, title = "Board Settings", subtitle = "Voice, theme & controls", color = Color(0xFF3b82f6)) {
+                            currentScreen = "settings"; scope.launch { drawerState.close() }
+                        }
+                        
+                        Divider()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("Active Model: $loadedModelName", fontSize = 14.sp, color = Color.Black, modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = { fileLauncher.launch("*/*") }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366f1))) {
+                                Text("Upload Model", fontSize = 12.sp)
+                            }
+                            if (modelLoaded) {
+                                IconButton(onClick = { loadedModelName = "No model loaded"; modelLoaded = false }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color.Red)
+                                }
+                            }
+                        }
+                        
+                        Spacer(modifier = Modifier.weight(1f))
+                        Divider()
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(40.dp).background(Color(0xFF3b82f6), CircleShape), contentAlignment = Alignment.Center) { Text("C", color = Color.White, fontWeight = FontWeight.Bold) }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column { Text("Children Bongani", fontWeight = FontWeight.Bold, color = Color.Black); Text("Free Plan", fontSize = 12.sp, color = Color.Gray) }
+                        }
+                    }
+                }
+            ) {
+                when (currentScreen) {
+                    "chat" -> ChatScreen(
+                        inputText = inputText, onInputChange = { inputText = it },
+                        onMenuClick = { scope.launch { drawerState.open() } },
+                        onPencilClick = { currentScreen = "playground" },
+                        onPlusClick = { showBottomSheet = true }, modelLoaded = modelLoaded,
+                        chatHistory = chatHistory,
+                        onSendMessage = { msg ->
+                            chatHistory.add(ChatMessage(msg, true))
+                            val reply = getAIResponse(msg)
+                            chatHistory.add(ChatMessage(reply, false))
+                        }
+                    )
+                    "playground" -> PlaygroundScreen(onBack = { currentScreen = "chat" })
+                    "memory" -> MemoryScreen(allChats, onBack = { currentScreen = "chat" })
+                    "keys" -> ApiKeysScreen(savedKeys, onBack = { currentScreen = "chat" })
+                    "storage" -> StorageScreen(onBack = { currentScreen = "chat" })
+                    "settings" -> SettingsScreen(onBack = { currentScreen = "chat" })
+                }
+            }
+
+            if (showBottomSheet) {
+                ModalBottomSheet(onDismissRequest = { showBottomSheet = false }, containerColor = Color.White) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Add to chat", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                        Spacer(modifier = Modifier.height(16.dp))
+                        BottomSheetItem(icon = Icons.Default.CameraAlt, title = "Camera") { showBottomSheet = false; cameraLauncher.launch(null) }
+                        BottomSheetItem(icon = Icons.Default.Folder, title = "Files") { showBottomSheet = false; fileLauncher.launch("*/*") }
+                        BottomSheetItem(icon = Icons.Default.Photo, title = "Photos") { showBottomSheet = false; fileLauncher.launch("image/*") }
+                        Spacer(modifier = Modifier.height(32.dp))
+                    }
+                }
+            }
+        }
+
+        @Composable
+        fun DrawerItem(icon: ImageVector, title: String, subtitle: String, color: Color, onClick: () -> Unit) {
+            Row(modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.size(48.dp).background(color.copy(alpha = 0.1f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = title, tint = color) }
+                Spacer(modifier = Modifier.width(16.dp))
+                Column { Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.Black); Text(subtitle, fontSize = 13.sp, color = Color.Gray) }
+            }
+        }
+
+        @Composable
+        fun BottomSheetItem(icon: ImageVector, title: String, onClick: () -> Unit) {
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).clickable { onClick() }, verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = title, tint = Color.Gray)
+                Spacer(modifier = Modifier.width(16.dp))
+                Text(title, fontSize = 16.sp, color = Color.Black)
+            }
+        }
+
+        @Composable
+        fun TopBar(title: String, onMenuClick: () -> Unit, onActionClick: () -> Unit, actionIcon: ImageVector = Icons.Default.Edit) {
+            Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onMenuClick) { Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color.Black) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Down", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                }
+                IconButton(onClick = onActionClick) { Icon(actionIcon, contentDescription = "Action", tint = Color.Black) }
+            }
+            Divider(color = Color.LightGray)
+        }
+
+        @Composable
+        fun ChatScreen(
+            inputText: String, onInputChange: (String) -> Unit,
+            onMenuClick: () -> Unit, onPencilClick: () -> Unit,
+            onPlusClick: () -> Unit, modelLoaded: Boolean,
+            chatHistory: List<ChatMessage>, onSendMessage: (String) -> Unit
+        ) {
+            Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+                TopBar("JARVIS", onMenuClick, onPencilClick)
+                
+                LazyColumn(modifier = Modifier.weight(1f).padding(16.dp).fillMaxWidth()) {
+                    if (chatHistory.isEmpty()) {
+                        item { Text("Hello Boss. I am ready.", color = Color.Gray, fontSize = 16.sp) }
+                    } else {
+                        items(chatHistory) { msg ->
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start) {
+                                Box(modifier = Modifier.background(if (msg.isUser) Color(0xFF6366f1) else Color(0xFFF3F4F6), RoundedCornerShape(16.dp)).padding(12.dp)) {
+                                    Text(msg.text, color = if (msg.isUser) Color.White else Color.Black)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth().padding(16.dp).background(Color(0xFFF3F4F6), RoundedCornerShape(32.dp)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPlusClick) { Icon(Icons.Default.Add, contentDescription = "Add", tint = Color.Gray) }
+                    TextField(
+                        value = inputText, onValueChange = onInputChange,
+                        placeholder = { Text("Message JARVIS...", color = Color.Gray) },
+                        modifier = Modifier.weight(1f),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                        )
+                    )
+                    Button(
+                        onClick = { if (inputText.isNotBlank()) { onSendMessage(inputText); onInputChange("") } },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366f1)),
+                        shape = RoundedCornerShape(24.dp)
+                    ) { Text("Send", color = Color.White) }
+                }
+            }
+        }
+
+        @Composable
+        fun MemoryScreen(chats: List<String>, onBack: () -> Unit) {
+            Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+                TopBar("JARVIS Memory", onBack, {}, Icons.Default.ArrowBack)
+                LazyColumn(modifier = Modifier.padding(16.dp)) {
+                    items(chats) { chat ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).clickable {}, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Chat, contentDescription = null, tint = Color.Gray)
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text(chat, fontSize = 16.sp, color = Color.Black)
+                        }
+                        Divider()
+                    }
+                }
+            }
+        }
+
+        @Composable
+        fun ApiKeysScreen(keys: MutableList<SavedKey>, onBack: () -> Unit) {
+            var inputKey by remember { mutableStateOf("") }
+            var inputName by remember { mutableStateOf("") }
+            
+            Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+                TopBar("API Keys", onBack, {}, Icons.Default.ArrowBack)
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Add New Key", fontWeight = FontWeight.Bold, color = Color.Black)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextField(value = inputName, onValueChange = { inputName = it }, placeholder = { Text("Key Name (e.g., OpenAI)") }, modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextField(value = inputKey, onValueChange = { inputKey = it }, placeholder = { Text("Paste API Key here...") }, modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(onClick = { 
+                        if (inputName.isNotBlank() && inputKey.isNotBlank()) {
+                            keys.add(SavedKey(inputName, inputKey))
+                            inputName = ""
+                            inputKey = ""
+                        }
+                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366f1))) {
+                        Text("Save Key")
+                    }
+                    Spacer(modifier = Modifier.height(32.dp))
+                    Text("Saved Keys", fontWeight = FontWeight.Bold, color = Color.Black)
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        items(keys) { key ->
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Key, contentDescription = null, tint = Color(0xFFeab308))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(key.name, fontWeight = FontWeight.Bold, color = Color.Black)
+                                    Text("••••••••", color = Color.Gray, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        @Composable
+        fun StorageScreen(onBack: () -> Unit) {
+            Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+                TopBar("Storage / Database", onBack, {}, Icons.Default.ArrowBack)
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Local Database Size: 2.4 GB", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    LinearProgressIndicator(progress = 0.6f, modifier = Modifier.fillMaxWidth().height(12.dp), color = Color(0xFF22c55e))
+                }
+            }
+        }
+
+        @Composable
+        fun SettingsScreen(onBack: () -> Unit) {
+            Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+                TopBar("Board Settings", onBack, {}, Icons.Default.ArrowBack)
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Voice: Enabled", color = Color.Black)
+                    Divider(modifier = Modifier.padding(vertical = 8.dp))
+                    Text("Theme: Light", color = Color.Black)
+                    Divider(modifier = Modifier.padding(vertical = 8.dp))
+                    Text("Language: English", color = Color.Black)
+                }
+            }
+        }
+
+        @Composable
+        fun PlaygroundScreen(onBack: () -> Unit) {
+            var codeText by remember { mutableStateOf("// JavaScript (Powered by QuickJS)\nvar name = 'JARVIS';\nvar version = 2.4;\n'Hello ' + name + ' v' + version;") }
+            var outputText by remember { mutableStateOf("> Ready to run...") }
+
+            Column(modifier = Modifier.fillMaxSize().background(Color(0xFF1e1e1e))) {
+                Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF2d2d2d)).padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White) }
+                    Text("JavaScript", color = Color.White, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = Color.White)
+                }
+                
+                TextField(
+                    value = codeText, onValueChange = { codeText = it },
+                    modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = Color(0xFFd4d4d4), unfocusedTextColor = Color(0xFFd4d4d4)
+                    ),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+                )
+                
+                Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF111111)).padding(16.dp)) {
+                    Text("TERMINAL", color = Color.Gray, fontSize = 12.sp)
+                    Text(outputText, color = Color(0xFF4ec9b0), fontSize = 12.sp)
+                }
+                
+                Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF2d2d2d)).padding(16.dp), horizontalArrangement = Arrangement.Center) {
+                    Button(
+                        onClick = { 
+                            try {
+                                val quickJs = QuickJs.create()
+                                val result = quickJs.evaluate(codeText)
+                                outputText = "> Output: $result"
+                                quickJs.close()
+                            } catch (e: Exception) { outputText = "> Error: ${e.message}" }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3b82f6)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Run", tint = Color.White)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("RUN", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        EOF
+
+    - name: Create Android Manifest
+      run: |
+        cat << 'EOF' > app/src/main/AndroidManifest.xml
+        <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
+            <application android:allowBackup="true" android:label="JARVIS" android:icon="@mipmap/ic_launcher" android:supportsRtl="true" android:theme="@style/Theme.Material3.DayNight.NoActionBar">
+                <activity android:name=".MainActivity" android:exported="true">
+                    <intent-filter>
+                        <action android:name="android.intent.action.MAIN" />
+                        <category android:name="android.intent.category.LAUNCHER" />
+                    </intent-filter>
+                </activity>
+            </application>
+        </manifest>
+        EOF
+
+    - name: Build APK with Gradle
+      run: |
+        gradle wrapper --gradle-version 8.2
+        ./gradlew assembleDebug
+
+    - name: Upload APK Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: Jarvis-Kotlin-APK
+        path: app/build/outputs/apk/debug/app-debug.apk
