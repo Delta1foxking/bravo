@@ -1,0 +1,1853 @@
+
+name: Build JARVIS Real AI - Optimized Model Engine
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-ai-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build JARVIS Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-34
+            build-tools;34.0.0
+            ndk;26.1.10909125
+            cmake;3.22.1
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.2"
+
+      - name: Download llama.cpp
+        run: |
+          mkdir -p app/src/main/cpp
+          git clone https://github.com/ggerganov/llama.cpp.git app/src/main/cpp/llama.cpp
+          cd app/src/main/cpp/llama.cpp
+          git checkout b3870
+
+      - name: Create directories
+        run: |
+          mkdir -p app/src/main/java/com/jarvisapp
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+
+      - name: Create project configuration
+        run: |
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "JarvisApp"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.2.0' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.0' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          org.gradle.parallel=false
+          org.gradle.caching=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.jarvisapp'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.jarvisapp"
+                  minSdk 26
+                  targetSdk 32
+                  versionCode 2
+                  versionName "2.5.0"
+
+                  ndk {
+                      abiFilters 'arm64-v8a'
+                  }
+
+                  externalNativeBuild {
+                      cmake {
+                          cppFlags "-std=c++17 -O3"
+                      }
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+                  debug {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+
+              buildFeatures {
+                  compose true
+              }
+
+              composeOptions {
+                  kotlinCompilerExtensionVersion '1.5.1'
+              }
+
+              externalNativeBuild {
+                  cmake {
+                      path "src/main/cpp/CMakeLists.txt"
+                      version "3.22.1"
+                  }
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.2'
+              implementation 'androidx.activity:activity-compose:1.8.0'
+
+              implementation platform('androidx.compose:compose-bom:2023.08.00')
+              implementation 'androidx.compose.ui:ui'
+              implementation 'androidx.compose.ui:ui-graphics'
+              implementation 'androidx.compose.ui:ui-tooling-preview'
+              implementation 'androidx.compose.material3:material3'
+              implementation 'androidx.compose.material:material-icons-extended:1.5.1'
+
+              implementation 'app.cash.quickjs:quickjs-android:0.9.2'
+          }
+          EOF
+
+      - name: Create launcher icon
+        run: |
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:fillColor="#111827"
+                  android:pathData="M0,0h108v108h-108z"/>
+          </vector>
+          EOF
+
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:fillColor="#6366F1"
+                  android:pathData="M25,80 L38,25 L52,43 L75,15 L86,80 Z"/>
+              <path android:fillColor="#FFFFFF"
+                  android:pathData="M58,40 L43,62 L55,62 L48,76 L70,51 L57,51 Z"/>
+          </vector>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background"/>
+              <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+
+          cat > app/src/main/res/values/colors.xml <<'EOF'
+          <resources>
+              <color name="ic_launcher_background">#111827</color>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/values/themes.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:windowLightStatusBar">true</item>
+                  <item name="android:statusBarColor">#808080</item>
+                  <item name="android:navigationBarColor">#808080</item>
+                  <item name="android:windowLightNavigationBar">false</item>
+              </style>
+          </resources>
+          EOF
+
+      - name: Create CMake configuration
+        run: |
+          cat > app/src/main/cpp/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.22.1)
+          project(jarvis)
+
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+          set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+          set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+          set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+          set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+          set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+          set(GGML_CUDA OFF CACHE BOOL "" FORCE)
+          set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+
+          add_subdirectory(llama.cpp)
+
+          add_library(jarvis SHARED jarvis.cpp)
+
+          find_library(log-lib log)
+          find_library(android-lib android)
+
+          target_link_libraries(
+              jarvis
+              PRIVATE
+              llama
+              ${log-lib}
+              ${android-lib}
+          )
+          EOF
+
+      - name: Create optimized C++ engine
+        run: |
+          cat > app/src/main/cpp/jarvis.cpp <<'EOF'
+          #include <jni.h>
+          #include <string>
+          #include <vector>
+          #include <algorithm>
+          #include <android/log.h>
+          #include "llama.h"
+
+          #define TAG "JARVIS"
+          #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,TAG,__VA_ARGS__)
+          #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR,TAG,__VA_ARGS__)
+
+          struct JarvisState {
+              llama_model* model = nullptr;
+              llama_context* ctx = nullptr;
+              int contextSize = 1024;
+              int threads = 3;
+          };
+
+          extern "C" JNIEXPORT jlong JNICALL
+          Java_com_jarvisapp_LlamaBridge_loadModel(
+              JNIEnv* env,
+              jobject,
+              jstring pathString,
+              jint contextSize,
+              jint threads
+          ) {
+              const char* path = env->GetStringUTFChars(pathString, nullptr);
+
+              auto* state = new JarvisState();
+
+              state->contextSize = std::clamp((int)contextSize, 512, 2048);
+              state->threads = std::clamp((int)threads, 1, 4);
+
+              llama_backend_init();
+
+              llama_model_params modelParams = llama_model_default_params();
+              modelParams.n_gpu_layers = 0;
+
+              LOGI("Loading model: %s", path);
+
+              state->model = llama_load_model_from_file(path, modelParams);
+
+              env->ReleaseStringUTFChars(pathString, path);
+
+              if (!state->model) {
+                  LOGE("Model loading failed");
+                  delete state;
+                  return 0;
+              }
+
+              llama_context_params ctxParams = llama_context_default_params();
+
+              ctxParams.n_ctx = state->contextSize;
+              ctxParams.n_batch = 128;
+              ctxParams.n_threads = state->threads;
+              ctxParams.n_threads_batch = state->threads;
+
+              state->ctx = llama_new_context_with_model(
+                  state->model,
+                  ctxParams
+              );
+
+              if (!state->ctx) {
+                  llama_free_model(state->model);
+                  delete state;
+                  return 0;
+              }
+
+              LOGI("JARVIS model ready");
+
+              return reinterpret_cast<jlong>(state);
+          }
+
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_jarvisapp_LlamaBridge_generateResponse(
+              JNIEnv* env,
+              jobject,
+              jlong pointer,
+              jstring promptString,
+              jint maxTokens
+          ) {
+              auto* state = reinterpret_cast<JarvisState*>(pointer);
+
+              if (!state || !state->model || !state->ctx) {
+                  return env->NewStringUTF("Model is not loaded.");
+              }
+
+              const char* promptChars =
+                  env->GetStringUTFChars(promptString, nullptr);
+
+              std::string prompt(promptChars);
+
+              env->ReleaseStringUTFChars(promptString, promptChars);
+
+              std::string formatted =
+                  "<|im_start|>user\n" +
+                  prompt +
+                  "<|im_end|>\n<|im_start|>assistant\n";
+
+              std::vector<llama_token> tokens(formatted.size() + 32);
+
+              int nTokens = llama_tokenize(
+                  state->model,
+                  formatted.c_str(),
+                  formatted.size(),
+                  tokens.data(),
+                  tokens.size(),
+                  true,
+                  true
+              );
+
+              if (nTokens < 0) {
+                  tokens.resize(-nTokens + 32);
+
+                  nTokens = llama_tokenize(
+                      state->model,
+                      formatted.c_str(),
+                      formatted.size(),
+                      tokens.data(),
+                      tokens.size(),
+                      true,
+                      true
+                  );
+              }
+
+              if (nTokens <= 0) {
+                  return env->NewStringUTF("Prompt tokenization failed.");
+              }
+
+              tokens.resize(nTokens);
+
+              int outputLimit = std::clamp((int)maxTokens, 32, 384);
+
+              int promptLimit = state->contextSize - outputLimit - 8;
+
+              if (promptLimit < 64) {
+                  promptLimit = 64;
+              }
+
+              if (tokens.size() > (size_t)promptLimit) {
+                  tokens.erase(
+                      tokens.begin(),
+                      tokens.begin() + (tokens.size() - promptLimit)
+                  );
+              }
+
+              // Start a fresh conversation for every independent request.
+              llama_kv_cache_clear(state->ctx);
+
+              llama_batch batch = llama_batch_init(128, 0, 1);
+
+              int position = 0;
+              int totalTokens = (int)tokens.size();
+
+              // Decode the prompt in safe batches.
+              while (position < totalTokens) {
+                  int count = std::min(128, totalTokens - position);
+
+                  batch.n_tokens = count;
+
+                  for (int i = 0; i < count; i++) {
+                      int index = position + i;
+
+                      batch.token[i] = tokens[index];
+                      batch.pos[i] = index;
+                      batch.n_seq_id[i] = 1;
+                      batch.seq_id[i][0] = 0;
+
+                      // Only calculate logits for the last prompt token.
+                      batch.logits[i] = (index == totalTokens - 1);
+                  }
+
+                  int result = llama_decode(state->ctx, batch);
+
+                  if (result != 0) {
+                      LOGE("Prompt decode failed: %d", result);
+                      llama_batch_free(batch);
+                      llama_kv_cache_clear(state->ctx);
+
+                      return env->NewStringUTF(
+                          "Prompt decoding failed. Try reducing context size or response length."
+                      );
+                  }
+
+                  position += count;
+              }
+
+              std::string response;
+
+              int vocabSize = llama_n_vocab(state->model);
+              int currentPosition = totalTokens;
+
+              for (int step = 0; step < outputLimit; step++) {
+                  float* logits = llama_get_logits_ith(
+                      state->ctx,
+                      batch.n_tokens - 1
+                  );
+
+                  if (!logits) {
+                      response += "\n[Generation error]";
+                      break;
+                  }
+
+                  llama_token bestToken = 0;
+                  float bestValue = logits[0];
+
+                  for (int i = 1; i < vocabSize; i++) {
+                      if (logits[i] > bestValue) {
+                          bestValue = logits[i];
+                          bestToken = i;
+                      }
+                  }
+
+                  if (bestToken == llama_token_eos(state->model)) {
+                      break;
+                  }
+
+                  char buffer[1024];
+
+                  int length = llama_token_to_piece(
+                      state->model,
+                      bestToken,
+                      buffer,
+                      sizeof(buffer),
+                      0,
+                      false
+                  );
+
+                  if (length > 0) {
+                      response.append(buffer, length);
+                  }
+
+                  batch.n_tokens = 1;
+                  batch.token[0] = bestToken;
+                  batch.pos[0] = currentPosition;
+                  batch.n_seq_id[0] = 1;
+                  batch.seq_id[0][0] = 0;
+                  batch.logits[0] = true;
+
+                  int result = llama_decode(state->ctx, batch);
+
+                  if (result != 0) {
+                      LOGE("Generation decode failed: %d", result);
+                      break;
+                  }
+
+                  currentPosition++;
+
+                  if (response.find("<|im_end|>") != std::string::npos ||
+                      response.find("<|endoftext|>") != std::string::npos ||
+                      response.find("<|im_end") != std::string::npos) {
+                      break;
+                  }
+              }
+
+              llama_batch_free(batch);
+
+              return env->NewStringUTF(response.c_str());
+          }
+
+          extern "C" JNIEXPORT void JNICALL
+          Java_com_jarvisapp_LlamaBridge_freeModel(
+              JNIEnv*,
+              jobject,
+              jlong pointer
+          ) {
+              auto* state = reinterpret_cast<JarvisState*>(pointer);
+
+              if (!state) return;
+
+              if (state->ctx) {
+                  llama_free(state->ctx);
+              }
+
+              if (state->model) {
+                  llama_free_model(state->model);
+              }
+
+              delete state;
+          }
+          EOF
+
+      - name: Create Kotlin native bridge
+        run: |
+          cat > app/src/main/java/com/jarvisapp/LlamaBridge.kt <<'EOF'
+          package com.jarvisapp
+
+          class LlamaBridge {
+              companion object {
+                  init {
+                      System.loadLibrary("jarvis")
+                  }
+              }
+
+              external fun loadModel(
+                  modelPath: String,
+                  contextSize: Int,
+                  threads: Int
+              ): Long
+
+              external fun generateResponse(
+                  statePtr: Long,
+                  prompt: String,
+                  maxTokens: Int
+              ): String
+
+              external fun freeModel(statePtr: Long)
+          }
+          EOF
+
+      - name: Create complete JARVIS application
+        run: |
+          cat > app/src/main/java/com/jarvisapp/MainActivity.kt <<'EOF'
+          package com.jarvisapp
+
+          import android.os.Bundle
+          import android.net.Uri
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.*
+          import androidx.compose.foundation.shape.*
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.*
+          import androidx.compose.ui.draw.*
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.*
+          import androidx.compose.ui.unit.*
+          import androidx.compose.ui.window.Dialog
+          import kotlinx.coroutines.*
+          import app.cash.quickjs.QuickJs
+          import java.io.File
+          import java.io.FileInputStream
+          import java.io.FileOutputStream
+
+          private val Purple = Color(0xFF6366F1)
+          private val LightGray = Color(0xFFF3F4F6)
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      MaterialTheme {
+                          JarvisApp()
+                      }
+                  }
+              }
+          }
+
+          data class ChatMessage(val text: String, val isUser: Boolean)
+          data class SavedKey(val name: String, val key: String)
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun JarvisApp() {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              val bridge = remember { LlamaBridge() }
+
+              var currentScreen by remember { mutableStateOf("chat") }
+              var inputText by remember { mutableStateOf("") }
+
+              var modelName by remember { mutableStateOf("No model loaded") }
+              var modelPath by remember { mutableStateOf("") }
+              var modelPtr by remember { mutableLongStateOf(0L) }
+              var modelLoaded by remember { mutableStateOf(false) }
+
+              var isLoading by remember { mutableStateOf(false) }
+              var isProcessing by remember { mutableStateOf(false) }
+              var loadingProgress by remember { mutableIntStateOf(0) }
+
+              var showModelSettings by remember { mutableStateOf(false) }
+              var showBottomSheet by remember { mutableStateOf(false) }
+
+              var contextSize by remember { mutableIntStateOf(1024) }
+              var threadCount by remember { mutableIntStateOf(3) }
+              var maxTokens by remember { mutableIntStateOf(128) }
+
+              var selectedContext by remember { mutableIntStateOf(1024) }
+              var selectedThreads by remember { mutableIntStateOf(3) }
+              var selectedTokens by remember { mutableIntStateOf(128) }
+
+              val chatHistory = remember { mutableStateListOf<ChatMessage>() }
+              val savedKeys = remember { mutableStateListOf<SavedKey>() }
+              val allChats = remember {
+                  mutableStateListOf(
+                      "Project planning",
+                      "Weather request",
+                      "Tell me a joke"
+                  )
+              }
+
+              val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+              fun loadModel(path: String, displayName: String) {
+                  if (isLoading) return
+
+                  isLoading = true
+                  modelLoaded = false
+                  loadingProgress = 0
+
+                  scope.launch(Dispatchers.IO) {
+                      try {
+                          val ptr = bridge.loadModel(
+                              path,
+                              contextSize,
+                              threadCount
+                          )
+
+                          withContext(Dispatchers.Main) {
+                              if (ptr != 0L) {
+                                  modelPtr = ptr
+                                  modelPath = path
+                                  modelName = displayName
+                                  modelLoaded = true
+                                  chatHistory.add(
+                                      ChatMessage(
+                                          "Model loaded successfully. JARVIS is ready.",
+                                          false
+                                      )
+                                  )
+                              } else {
+                                  modelName = "No model loaded"
+                                  chatHistory.add(
+                                      ChatMessage(
+                                          "Model loading failed. Check the GGUF file.",
+                                          false
+                                      )
+                                  )
+                              }
+
+                              loadingProgress = 0
+                              isLoading = false
+                          }
+                      } catch (e: Exception) {
+                          withContext(Dispatchers.Main) {
+                              chatHistory.add(
+                                  ChatMessage("Model error: ${e.message}", false)
+                              )
+                              isLoading = false
+                              loadingProgress = 0
+                          }
+                      }
+                  }
+              }
+
+              val fileLauncher = rememberLauncherForActivityResult(
+                  ActivityResultContracts.OpenDocument()
+              ) { uri: Uri? ->
+                  if (uri != null) {
+                      isLoading = true
+                      loadingProgress = 0
+
+                      scope.launch(Dispatchers.IO) {
+                          try {
+                              val outputFile = File(
+                                  context.filesDir,
+                                  "jarvis_model.gguf"
+                              )
+
+                              context.contentResolver
+                                  .openInputStream(uri)
+                                  ?.use { input ->
+                                      FileOutputStream(outputFile).use { output ->
+                                          val buffer = ByteArray(1024 * 1024)
+                                          var count: Int
+
+                                          while (
+                                              input.read(buffer).also { count = it } != -1
+                                          ) {
+                                              output.write(buffer, 0, count)
+                                          }
+                                      }
+                                  } ?: throw Exception("Cannot open selected file")
+
+                              if (outputFile.length() < 10L * 1024L * 1024L) {
+                                  throw Exception("Invalid or incomplete GGUF file")
+                              }
+
+                              if (modelPtr != 0L) {
+                                  bridge.freeModel(modelPtr)
+                                  modelPtr = 0L
+                              }
+
+                              withContext(Dispatchers.Main) {
+                                  loadingProgress = 100
+                                  isLoading = false
+                                  loadModel(
+                                      outputFile.absolutePath,
+                                      uri.lastPathSegment ?: "jarvis_model.gguf"
+                                  )
+                              }
+                          } catch (e: Exception) {
+                              withContext(Dispatchers.Main) {
+                                  isLoading = false
+                                  loadingProgress = 0
+                                  chatHistory.add(
+                                      ChatMessage("File error: ${e.message}", false)
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+
+              ModalNavigationDrawer(
+                  drawerState = drawerState,
+                  drawerContent = {
+                      ModalDrawerSheet(
+                          modifier = Modifier.width(310.dp),
+                          drawerContainerColor = Color.White
+                      ) {
+                          Spacer(Modifier.height(24.dp))
+
+                          Row(
+                              Modifier.padding(16.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Icon(Icons.Default.Menu, null)
+                              Spacer(Modifier.width(16.dp))
+                              Text(
+                                  "JARVIS",
+                                  fontSize = 26.sp,
+                                  fontWeight = FontWeight.Bold
+                              )
+                              Spacer(Modifier.width(10.dp))
+                              Text(
+                                  "V2.5.0",
+                                  color = Color(0xFF0284C7),
+                                  modifier = Modifier
+                                      .background(
+                                          Color(0xFFE0F2FE),
+                                          CircleShape
+                                      )
+                                      .padding(horizontal = 10.dp, vertical = 4.dp)
+                              )
+                          }
+
+                          HorizontalDivider()
+
+                          DrawerItem(
+                              Icons.Default.Psychology,
+                              "JARVIS Memory",
+                              "Remembers your style",
+                              Color(0xFFA855F7)
+                          ) {
+                              currentScreen = "memory"
+                              scope.launch { drawerState.close() }
+                          }
+
+                          DrawerItem(
+                              Icons.Default.Key,
+                              "API Keys & Connections",
+                              "GitHub, keys & integrations",
+                              Color(0xFFEAB308)
+                          ) {
+                              currentScreen = "keys"
+                              scope.launch { drawerState.close() }
+                          }
+
+                          DrawerItem(
+                              Icons.Default.Storage,
+                              "Storage / Database",
+                              "Local model storage",
+                              Color(0xFF22C55E)
+                          ) {
+                              currentScreen = "storage"
+                              scope.launch { drawerState.close() }
+                          }
+
+                          DrawerItem(
+                              Icons.Default.Settings,
+                              "Board Settings",
+                              "Voice, theme & controls",
+                              Color(0xFF3B82F6)
+                          ) {
+                              currentScreen = "settings"
+                              scope.launch { drawerState.close() }
+                          }
+
+                          HorizontalDivider()
+
+                          Row(
+                              Modifier
+                                  .fillMaxWidth()
+                                  .padding(start = 16.dp, top = 20.dp, end = 8.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Text(
+                                  "Active Model:",
+                                  fontSize = 14.sp,
+                                  color = Color.Black
+                              )
+                          }
+
+                          Row(
+                              Modifier
+                                  .fillMaxWidth()
+                                  .padding(start = 16.dp, end = 8.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Text(
+                                  modelName,
+                                  modifier = Modifier.weight(1f),
+                                  fontSize = 13.sp,
+                                  color = Color.DarkGray,
+                                  maxLines = 1
+                              )
+
+                              // NEW MODEL SETTINGS ICON
+                              IconButton(
+                                  onClick = {
+                                      selectedContext = contextSize
+                                      selectedThreads = threadCount
+                                      selectedTokens = maxTokens
+                                      showModelSettings = true
+                                  }
+                              ) {
+                                  Icon(
+                                      Icons.Default.Tune,
+                                      contentDescription = "Model settings",
+                                      tint = Purple
+                                  )
+                              }
+                          }
+
+                          if (isLoading) {
+                              Column(Modifier.padding(16.dp)) {
+                                  WaveformIndicator()
+                                  Text(
+                                      "Loading model...",
+                                      fontSize = 12.sp,
+                                      color = Color.Gray
+                                  )
+                              }
+                          }
+
+                          Row(
+                              Modifier
+                                  .fillMaxWidth()
+                                  .padding(16.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Button(
+                                  onClick = {
+                                      fileLauncher.launch(
+                                          arrayOf("*/*")
+                                      )
+                                  },
+                                  colors = ButtonDefaults.buttonColors(
+                                      containerColor = Purple
+                                  )
+                              ) {
+                                  Text("Upload Model")
+                              }
+
+                              Spacer(Modifier.weight(1f))
+
+                              if (modelLoaded) {
+                                  IconButton(
+                                      onClick = {
+                                          scope.launch(Dispatchers.IO) {
+                                              bridge.freeModel(modelPtr)
+                                              withContext(Dispatchers.Main) {
+                                                  modelPtr = 0L
+                                                  modelLoaded = false
+                                                  modelName = "No model loaded"
+                                                  modelPath = ""
+                                              }
+                                          }
+                                      }
+                                  ) {
+                                      Icon(
+                                          Icons.Default.Close,
+                                          "Remove model",
+                                          tint = Color.Red
+                                      )
+                                  }
+                              }
+                          }
+
+                          Spacer(Modifier.weight(1f))
+                          HorizontalDivider()
+
+                          Row(
+                              Modifier.padding(16.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Box(
+                                  Modifier
+                                      .size(44.dp)
+                                      .background(Purple, CircleShape),
+                                  contentAlignment = Alignment.Center
+                              ) {
+                                  Text(
+                                      "C",
+                                      color = Color.White,
+                                      fontWeight = FontWeight.Bold
+                                  )
+                              }
+
+                              Spacer(Modifier.width(12.dp))
+
+                              Column {
+                                  Text(
+                                      "Childen Bongani",
+                                      fontWeight = FontWeight.Bold
+                                  )
+                                  Text("Free Plan", color = Color.Gray, fontSize = 12.sp)
+                              }
+                          }
+                      }
+                  }
+              ) {
+                  when (currentScreen) {
+                      "chat" -> ChatScreen(
+                          inputText = inputText,
+                          onInputChange = { inputText = it },
+                          chatHistory = chatHistory,
+                          isProcessing = isProcessing,
+                          onMenuClick = {
+                              scope.launch { drawerState.open() }
+                          },
+                          onPencilClick = {
+                              currentScreen = "playground"
+                          },
+                          onPlusClick = {
+                              showBottomSheet = true
+                          },
+                          onSendMessage = { message ->
+                              if (!modelLoaded || modelPtr == 0L) {
+                                  chatHistory.add(
+                                      ChatMessage("Please upload a GGUF model first.", false)
+                                  )
+                              } else if (!isProcessing && message.isNotBlank()) {
+                                  chatHistory.add(ChatMessage(message, true))
+                                  isProcessing = true
+
+                                  scope.launch(Dispatchers.IO) {
+                                      try {
+                                          val result = bridge.generateResponse(
+                                              modelPtr,
+                                              message,
+                                              maxTokens
+                                          )
+
+                                          withContext(Dispatchers.Main) {
+                                              chatHistory.add(
+                                                  ChatMessage(
+                                                      cleanResponse(result),
+                                                      false
+                                                  )
+                                              )
+                                              isProcessing = false
+                                          }
+                                      } catch (e: Exception) {
+                                          withContext(Dispatchers.Main) {
+                                              chatHistory.add(
+                                                  ChatMessage(
+                                                      "Generation error: ${e.message}",
+                                                      false
+                                                  )
+                                              )
+                                              isProcessing = false
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      )
+
+                      "playground" -> PlaygroundScreen {
+                          currentScreen = "chat"
+                      }
+
+                      "memory" -> MemoryScreen(allChats) {
+                          currentScreen = "chat"
+                      }
+
+                      "keys" -> ApiKeysScreen(savedKeys) {
+                          currentScreen = "chat"
+                      }
+
+                      "storage" -> StorageScreen {
+                          currentScreen = "chat"
+                      }
+
+                      "settings" -> SettingsScreen {
+                          currentScreen = "chat"
+                      }
+                  }
+              }
+
+              if (showModelSettings) {
+                  ModelSettingsDialog(
+                      contextSize = selectedContext,
+                      threads = selectedThreads,
+                      tokens = selectedTokens,
+                      onContextChange = { selectedContext = it },
+                      onThreadsChange = { selectedThreads = it },
+                      onTokensChange = { selectedTokens = it },
+                      onDismiss = {
+                          showModelSettings = false
+                      },
+                      onApply = {
+                          contextSize = selectedContext
+                          threadCount = selectedThreads
+                          maxTokens = selectedTokens
+
+                          showModelSettings = false
+
+                          if (modelLoaded && modelPath.isNotBlank()) {
+                              val path = modelPath
+                              val name = modelName
+
+                              scope.launch(Dispatchers.IO) {
+                                  bridge.freeModel(modelPtr)
+
+                                  withContext(Dispatchers.Main) {
+                                      modelPtr = 0L
+                                      modelLoaded = false
+                                      loadModel(path, name)
+                                  }
+                              }
+                          }
+                      }
+                  )
+              }
+
+              if (showBottomSheet) {
+                  ModalBottomSheet(
+                      onDismissRequest = {
+                          showBottomSheet = false
+                      },
+                      containerColor = Color.White
+                  ) {
+                      Column(Modifier.padding(20.dp)) {
+                          Text(
+                              "Add to chat",
+                              fontSize = 20.sp,
+                              fontWeight = FontWeight.Bold
+                          )
+
+                          BottomSheetItem(Icons.Default.Folder, "Files") {
+                              showBottomSheet = false
+                              fileLauncher.launch(arrayOf("*/*"))
+                          }
+
+                          BottomSheetItem(Icons.Default.Photo, "Photos") {
+                              showBottomSheet = false
+                              fileLauncher.launch(arrayOf("image/*"))
+                          }
+
+                          Spacer(Modifier.height(30.dp))
+                      }
+                  }
+              }
+          }
+
+          // Removes private reasoning tags from displayed answers.
+          fun cleanResponse(raw: String): String {
+              var text = raw
+
+              text = text.replace(
+                  Regex("(?is)<think>.*?</think>"),
+                  ""
+              )
+
+              text = text.replace(
+                  Regex("(?is)<think>.*$"),
+                  ""
+              )
+
+              text = text.replace("<|im_end|>", "")
+              text = text.replace("<|endoftext|>", "")
+              text = text.replace("<|im_start|>assistant", "")
+              text = text.replace("<|im_start|>user", "")
+
+              return text.trim().ifEmpty {
+                  "I couldn't generate a response. Please try again."
+              }
+          }
+
+          @Composable
+          fun WaveformIndicator() {
+              val transition = rememberInfiniteTransition(
+                  label = "jarvis_wave"
+              )
+
+              Row(
+                  Modifier
+                      .height(32.dp)
+                      .width(100.dp),
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  repeat(7) { index ->
+                      val height by transition.animateDp(
+                          initialValue = 5.dp,
+                          targetValue = (12 + (index % 3) * 6).dp,
+                          animationSpec = infiniteRepeatable(
+                              animation = tween(
+                                  durationMillis = 450 + index * 90,
+                                  easing = FastOutSlowInEasing
+                              ),
+                              repeatMode = RepeatMode.Reverse,
+                              initialStartOffset = StartOffset(
+                                  index * 100
+                              )
+                          ),
+                          label = "wave_$index"
+                      )
+
+                      Box(
+                          Modifier
+                              .width(5.dp)
+                              .height(height)
+                              .clip(CircleShape)
+                              .background(Purple)
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          fun DrawerItem(
+              icon: ImageVector,
+              title: String,
+              subtitle: String,
+              color: Color,
+              onClick: () -> Unit
+          ) {
+              Row(
+                  Modifier
+                      .fillMaxWidth()
+                      .clickable { onClick() }
+                      .padding(16.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Box(
+                      Modifier
+                          .size(50.dp)
+                          .background(
+                              color.copy(alpha = 0.12f),
+                              RoundedCornerShape(16.dp)
+                          ),
+                      contentAlignment = Alignment.Center
+                  ) {
+                      Icon(icon, null, tint = color)
+                  }
+
+                  Spacer(Modifier.width(16.dp))
+
+                  Column {
+                      Text(title, fontWeight = FontWeight.Bold)
+                      Text(
+                          subtitle,
+                          fontSize = 13.sp,
+                          color = Color.Gray
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          fun ModelSettingsDialog(
+              contextSize: Int,
+              threads: Int,
+              tokens: Int,
+              onContextChange: (Int) -> Unit,
+              onThreadsChange: (Int) -> Unit,
+              onTokensChange: (Int) -> Unit,
+              onDismiss: () -> Unit,
+              onApply: () -> Unit
+          ) {
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  title = {
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          Icon(
+                              Icons.Default.Tune,
+                              null,
+                              tint = Purple
+                          )
+                          Spacer(Modifier.width(10.dp))
+                          Text("Model Settings")
+                      }
+                  },
+                  text = {
+                      Column(
+                          verticalArrangement = Arrangement.spacedBy(16.dp)
+                      ) {
+                          Text(
+                              "Context size",
+                              fontWeight = FontWeight.Bold
+                          )
+
+                          Text(
+                              "Controls how much conversation the model can process.",
+                              fontSize = 12.sp,
+                              color = Color.Gray
+                          )
+
+                          SettingSelector(
+                              listOf(512, 1024, 1536, 2048),
+                              contextSize,
+                              onContextChange
+                          )
+
+                          HorizontalDivider()
+
+                          Text(
+                              "CPU Threads",
+                              fontWeight = FontWeight.Bold
+                          )
+
+                          Text(
+                              "Number of CPU threads used by the engine.",
+                              fontSize = 12.sp,
+                              color = Color.Gray
+                          )
+
+                          SettingSelector(
+                              listOf(1, 2, 3, 4),
+                              threads,
+                              onThreadsChange
+                          )
+
+                          HorizontalDivider()
+
+                          Text(
+                              "Maximum response tokens",
+                              fontWeight = FontWeight.Bold
+                          )
+
+                          Text(
+                              "Higher values allow longer responses but take longer.",
+                              fontSize = 12.sp,
+                              color = Color.Gray
+                          )
+
+                          SettingSelector(
+                              listOf(64, 128, 256, 384),
+                              tokens,
+                              onTokensChange
+                          )
+
+                          Text(
+                              "Changing context size or CPU threads reloads the model.",
+                              fontSize = 11.sp,
+                              color = Color.Gray
+                          )
+                      }
+                  },
+                  confirmButton = {
+                      Button(
+                          onClick = onApply,
+                          colors = ButtonDefaults.buttonColors(
+                              containerColor = Purple
+                          )
+                      ) {
+                          Text("Apply settings")
+                      }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = onDismiss) {
+                          Text("Cancel")
+                      }
+                  }
+              )
+          }
+
+          @Composable
+          fun SettingSelector(
+              options: List<Int>,
+              selected: Int,
+              onSelect: (Int) -> Unit
+          ) {
+              Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                  options.chunked(2).forEach { pair ->
+                      Row(
+                          Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                          pair.forEach { value ->
+                              val active = selected == value
+
+                              OutlinedButton(
+                                  onClick = {
+                                      onSelect(value)
+                                  },
+                                  modifier = Modifier.weight(1f),
+                                  colors = ButtonDefaults.outlinedButtonColors(
+                                      containerColor = if (active) Purple else Color.Transparent,
+                                      contentColor = if (active) Color.White else Color.DarkGray
+                                  )
+                              ) {
+                                  Text(
+                                      when (value) {
+                                          1, 2, 3, 4 -> "$value threads"
+                                          else -> value.toString()
+                                      }
+                                  )
+                              }
+                          }
+
+                          if (pair.size == 1) {
+                              Spacer(Modifier.weight(1f))
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun TopBar(
+              title: String,
+              onBack: () -> Unit,
+              onAction: () -> Unit = {}
+          ) {
+              Row(
+                  Modifier
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  IconButton(onClick = onBack) {
+                      Icon(Icons.Default.ArrowBack, "Back")
+                  }
+
+                  Text(
+                      title,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 20.sp
+                  )
+
+                  IconButton(onClick = onAction) {
+                      Icon(Icons.Default.MoreVert, "More")
+                  }
+              }
+
+              HorizontalDivider()
+          }
+
+          @Composable
+          fun ChatScreen(
+              inputText: String,
+              onInputChange: (String) -> Unit,
+              chatHistory: List<ChatMessage>,
+              isProcessing: Boolean,
+              onMenuClick: () -> Unit,
+              onPencilClick: () -> Unit,
+              onPlusClick: () -> Unit,
+              onSendMessage: (String) -> Unit
+          ) {
+              Column(
+                  Modifier
+                      .fillMaxSize()
+                      .background(Color.White)
+              ) {
+                  Row(
+                      Modifier
+                          .fillMaxWidth()
+                          .height(76.dp)
+                          .padding(horizontal = 12.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      IconButton(onClick = onMenuClick) {
+                          Icon(
+                              Icons.Default.Menu,
+                              "Menu",
+                              tint = Color.Black
+                          )
+                      }
+
+                      Text(
+                          "JARVIS",
+                          fontSize = 24.sp,
+                          fontWeight = FontWeight.Bold
+                      )
+
+                      IconButton(onClick = onPencilClick) {
+                          Icon(
+                              Icons.Default.Edit,
+                              "Playground",
+                              tint = Color.Black
+                          )
+                      }
+                  }
+
+                  HorizontalDivider()
+
+                  LazyColumn(
+                      Modifier
+                          .weight(1f)
+                          .fillMaxWidth()
+                          .padding(16.dp),
+                      verticalArrangement = Arrangement.spacedBy(10.dp)
+                  ) {
+                      if (chatHistory.isEmpty()) {
+                          item {
+                              Text(
+                                  "Hello Boss. I am ready.",
+                                  color = Color.Gray
+                              )
+                          }
+                      }
+
+                      items(chatHistory) { message ->
+                          Row(
+                              Modifier.fillMaxWidth(),
+                              horizontalArrangement = if (message.isUser) {
+                                  Arrangement.End
+                              } else {
+                                  Arrangement.Start
+                              }
+                          ) {
+                              Box(
+                                  Modifier
+                                      .widthIn(max = 320.dp)
+                                      .background(
+                                          if (message.isUser) Purple else LightGray,
+                                          RoundedCornerShape(20.dp)
+                                      )
+                                      .padding(14.dp)
+                              ) {
+                                  Text(
+                                      message.text,
+                                      color = if (message.isUser) {
+                                          Color.White
+                                      } else {
+                                          Color.Black
+                                      },
+                                      fontSize = 16.sp
+                                  )
+                              }
+                          }
+                      }
+
+                      if (isProcessing) {
+                          item {
+                              Column(
+                                  Modifier
+                                      .background(
+                                          LightGray,
+                                          RoundedCornerShape(16.dp)
+                                      )
+                                      .padding(12.dp)
+                              ) {
+                                  WaveformIndicator()
+                                  Text(
+                                      "JARVIS is thinking...",
+                                      fontSize = 12.sp,
+                                      color = Color.Gray
+                                  )
+                              }
+                          }
+                      }
+                  }
+
+                  Row(
+                      Modifier
+                          .fillMaxWidth()
+                          .padding(16.dp)
+                          .background(
+                              LightGray,
+                              RoundedCornerShape(32.dp)
+                          )
+                          .padding(6.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      IconButton(onClick = onPlusClick) {
+                          Icon(
+                              Icons.Default.Add,
+                              "Add",
+                              tint = Color.Gray
+                          )
+                      }
+
+                      TextField(
+                          value = inputText,
+                          onValueChange = onInputChange,
+                          modifier = Modifier.weight(1f),
+                          placeholder = {
+                              Text("Message JARVIS...")
+                          },
+                          colors = TextFieldDefaults.colors(
+                              focusedContainerColor = Color.Transparent,
+                              unfocusedContainerColor = Color.Transparent,
+                              focusedIndicatorColor = Color.Transparent,
+                              unfocusedIndicatorColor = Color.Transparent
+                          )
+                      )
+
+                      Button(
+                          onClick = {
+                              if (inputText.isNotBlank() && !isProcessing) {
+                                  onSendMessage(inputText.trim())
+                                  onInputChange("")
+                              }
+                          },
+                          enabled = !isProcessing,
+                          colors = ButtonDefaults.buttonColors(
+                              containerColor = Purple
+                          ),
+                          shape = RoundedCornerShape(30.dp)
+                      ) {
+                          Text("Send")
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun BottomSheetItem(
+              icon: ImageVector,
+              title: String,
+              onClick: () -> Unit
+          ) {
+              Row(
+                  Modifier
+                      .fillMaxWidth()
+                      .clickable { onClick() }
+                      .padding(vertical = 14.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Icon(icon, null, tint = Color.Gray)
+                  Spacer(Modifier.width(16.dp))
+                  Text(title)
+              }
+          }
+
+          @Composable
+          fun MemoryScreen(
+              chats: List<String>,
+              onBack: () -> Unit
+          ) {
+              Column(Modifier.fillMaxSize()) {
+                  TopBar("JARVIS Memory", onBack)
+
+                  LazyColumn(Modifier.padding(16.dp)) {
+                      items(chats) {
+                          Text(
+                              it,
+                              Modifier.padding(16.dp)
+                          )
+                          HorizontalDivider()
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun ApiKeysScreen(
+              keys: MutableList<SavedKey>,
+              onBack: () -> Unit
+          ) {
+              var name by remember { mutableStateOf("") }
+              var key by remember { mutableStateOf("") }
+
+              Column(Modifier.fillMaxSize()) {
+                  TopBar("API Keys & Connections", onBack)
+
+                  Column(Modifier.padding(16.dp)) {
+                      OutlinedTextField(
+                          name,
+                          { name = it },
+                          label = { Text("Key name") },
+                          modifier = Modifier.fillMaxWidth()
+                      )
+
+                      Spacer(Modifier.height(10.dp))
+
+                      OutlinedTextField(
+                          key,
+                          { key = it },
+                          label = { Text("API key") },
+                          modifier = Modifier.fillMaxWidth()
+                      )
+
+                      Button(
+                          onClick = {
+                              if (name.isNotBlank() && key.isNotBlank()) {
+                                  keys.add(SavedKey(name, key))
+                                  name = ""
+                                  key = ""
+                              }
+                          },
+                          modifier = Modifier.fillMaxWidth()
+                      ) {
+                          Text("Save Key")
+                      }
+
+                      Text(
+                          "Saved Keys",
+                          Modifier.padding(top = 20.dp),
+                          fontWeight = FontWeight.Bold
+                      )
+
+                      keys.forEach {
+                          Text(
+                              "${it.name}  ••••••••",
+                              Modifier.padding(12.dp)
+                          )
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun StorageScreen(onBack: () -> Unit) {
+              Column(Modifier.fillMaxSize()) {
+                  TopBar("Storage / Database", onBack)
+
+                  Text(
+                      "Local Model Storage",
+                      Modifier.padding(16.dp),
+                      fontSize = 20.sp,
+                      fontWeight = FontWeight.Bold
+                  )
+
+                  Text(
+                      "Your GGUF model is stored in application storage.",
+                      Modifier.padding(horizontal = 16.dp),
+                      color = Color.Gray
+                  )
+              }
+          }
+
+          @Composable
+          fun SettingsScreen(onBack: () -> Unit) {
+              Column(Modifier.fillMaxSize()) {
+                  TopBar("Board Settings", onBack)
+
+                  listOf(
+                      "Voice: Enabled",
+                      "Theme: Light",
+                      "Language: English",
+                      "Engine: llama.cpp",
+                      "Model format: GGUF"
+                  ).forEach {
+                      Text(
+                          it,
+                          Modifier.padding(18.dp)
+                      )
+                      HorizontalDivider()
+                  }
+              }
+          }
+
+          @Composable
+          fun PlaygroundScreen(onBack: () -> Unit) {
+              var code by remember {
+                  mutableStateOf(
+                      "var name = 'JARVIS';\n'Hello ' + name;"
+                  )
+              }
+
+              var output by remember {
+                  mutableStateOf("> Ready to run...")
+              }
+
+              Column(
+                  Modifier
+                      .fillMaxSize()
+                      .background(Color(0xFF1E1E1E))
+              ) {
+                  Row(
+                      Modifier
+                          .fillMaxWidth()
+                          .background(Color(0xFF2D2D2D)),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      IconButton(onClick = onBack) {
+                          Icon(
+                              Icons.Default.ArrowBack,
+                              null,
+                              tint = Color.White
+                          )
+                      }
+
+                      Text(
+                          "JavaScript Playground",
+                          color = Color.White,
+                          fontWeight = FontWeight.Bold
+                      )
+                  }
+
+                  OutlinedTextField(
+                      value = code,
+                      onValueChange = { code = it },
+                      modifier = Modifier
+                          .weight(1f)
+                          .fillMaxWidth()
+                          .padding(12.dp),
+                      textStyle = androidx.compose.ui.text.TextStyle(
+                          fontFamily = FontFamily.Monospace,
+                          color = Color.White,
+                          fontSize = 14.sp
+                      )
+                  )
+
+                  Text(
+                      "TERMINAL",
+                      Modifier.padding(12.dp),
+                      color = Color.Gray
+                  )
+
+                  Text(
+                      output,
+                      Modifier.padding(12.dp),
+                      color = Color(0xFF4EC9B0)
+                  )
+
+                  Button(
+                      onClick = {
+                          try {
+                              val js = QuickJs.create()
+                              output = "> ${js.evaluate(code)}"
+                              js.close()
+                          } catch (e: Exception) {
+                              output = "> Error: ${e.message}"
+                          }
+                      },
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .padding(12.dp)
+                  ) {
+                      Icon(Icons.Default.PlayArrow, null)
+                      Text("RUN")
+                  }
+              }
+          }
+          EOF
+
+      - name: Create Android manifest
+        run: |
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.CAMERA"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+
+              <application
+                  android:allowBackup="true"
+                  android:largeHeap="true"
+                  android:label="JARVIS"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:supportsRtl="true"
+                  android:theme="@style/AppTheme">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+      - name: Build APK
+        run: |
+          gradle wrapper --gradle-version 8.2
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Upload JARVIS APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-2.5-Optimized-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
