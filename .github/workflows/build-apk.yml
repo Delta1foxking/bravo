@@ -1,0 +1,1246 @@
+name: JARVIS Stage 3 Build
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install SDK + NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.2"
+
+      - name: Clone llama.cpp and whisper.cpp
+        run: |
+          mkdir -p app/src/main/cpp
+          rm -rf app/src/main/cpp/llama.cpp app/src/main/cpp/whisper.cpp
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
+          git clone --depth 1 https://github.com/ggerganov/whisper.cpp.git app/src/main/cpp/whisper.cpp
+
+      - name: Download ringtones + wolf
+        run: |
+          mkdir -p app/src/main/res/raw app/src/main/res/drawable-nodpi
+          declare -A urls=(
+            [1]="https://actions.google.com/sounds/v1/alarms/beep_short.ogg"
+            [2]="https://actions.google.com/sounds/v1/alarms/digital_watch_alarm_long.ogg"
+            [3]="https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg"
+            [4]="https://actions.google.com/sounds/v1/alarms/bugle_tune.ogg"
+            [5]="https://actions.google.com/sounds/v1/alarms/medium_bell_ringing_near.ogg"
+            [6]="https://actions.google.com/sounds/v1/alarms/phone_alerts_and_rings.ogg"
+            [7]="https://actions.google.com/sounds/v1/alarms/ship_bell.ogg"
+            [8]="https://actions.google.com/sounds/v1/alarms/wood_plank_flicks.ogg"
+          )
+          for i in 1 2 3 4 5 6 7 8; do
+            curl -sL -o "app/src/main/res/raw/ringtone_$i.ogg" "${urls[$i]}" || true
+            if [ ! -s "app/src/main/res/raw/ringtone_$i.ogg" ] || [ "$(stat -c%s "app/src/main/res/raw/ringtone_$i.ogg" 2>/dev/null || echo 0)" -lt 1000 ]; then
+              curl -sL -o "app/src/main/res/raw/ringtone_$i.ogg" "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$i.mp3" || true
+            fi
+          done
+          curl -sL -o app/src/main/res/drawable-nodpi/wolf_startup.jpg "https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Eurasian_wolf_2.jpg/800px-Eurasian_wolf_2.jpg" || true
+
+      - name: Create skeleton files
+        run: |
+          mkdir -p app/src/main/java/com/jarvisapp app/src/main/res/values
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "JarvisApp"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.2.0' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.0' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          org.gradle.parallel=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.jarvisapp'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.jarvisapp"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 3
+                  versionName "3.0"
+                  ndk { abiFilters 'arm64-v8a' }
+                  externalNativeBuild { cmake { cppFlags "-std=c++17" } }
+              }
+              buildTypes { release { minifyEnabled false } }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = '17' }
+              buildFeatures { compose true }
+              composeOptions { kotlinCompilerExtensionVersion '1.5.1' }
+              externalNativeBuild { cmake { path "src/main/cpp/CMakeLists.txt"; version "3.22.1" } }
+              packaging { jniLibs { useLegacyPackaging = false } }
+          }
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.2'
+              implementation 'androidx.activity:activity-compose:1.8.0'
+              implementation platform('androidx.compose:compose-bom:2024.02.00')
+              implementation 'androidx.compose.ui:ui'
+              implementation 'androidx.compose.ui:ui-graphics'
+              implementation 'androidx.compose.ui:ui-tooling-preview'
+              implementation 'androidx.compose.material3:material3'
+              implementation 'androidx.compose.material:material-icons-extended:1.5.1'
+              implementation 'androidx.compose.animation:animation'
+              implementation 'androidx.compose.animation:animation-core'
+              implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+              <application android:allowBackup="true" android:label="JARVIS"
+                  android:theme="@style/Theme.Jarvis">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".JarvisForegroundService" android:exported="false"/>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/themes.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.Jarvis" parent="android:Theme.Material.Light.NoActionBar"/>
+          </resources>
+          EOF
+
+          cat > app/src/main/cpp/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.22.1)
+          project(jarvis)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+          set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+          set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+          set(GGML_CUDA OFF CACHE BOOL "" FORCE)
+          set(GGML_METAL OFF CACHE BOOL "" FORCE)
+          set(GGML_BLAS OFF CACHE BOOL "" FORCE)
+          set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+          set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+          set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+          set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+          set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+          add_subdirectory(llama.cpp)
+          add_subdirectory(whisper.cpp)
+          add_library(jarvis SHARED jarvis.cpp)
+          add_library(whisper_jni SHARED whisper_jni.cpp)
+          find_library(log-lib log)
+          find_library(android-lib android)
+          target_link_libraries(jarvis PRIVATE llama ${log-lib} ${android-lib})
+          target_link_libraries(whisper_jni PRIVATE whisper ${log-lib} ${android-lib})
+          EOF
+          echo "Skeleton files created"
+          ls -la app/src/main/cpp
+
+      - name: Create C++ JNI bridges
+        run: |
+          cat > app/src/main/cpp/jarvis.cpp <<'EOF'
+          #include <jni.h>
+          #include <string>
+          #include <vector>
+          #include <algorithm>
+          #include <cmath>
+          #include <random>
+          #include <cstdint>
+          #include <atomic>
+          #include <android/log.h>
+          #include "llama.h"
+          #include "ggml.h"
+
+          struct LlamaState {
+              llama_model* model = nullptr;
+              llama_context* ctx = nullptr;
+              const llama_vocab* vocab = nullptr;
+              int contextSize = 4096;
+              std::atomic<bool> stopRequested{false};
+          };
+
+          static llama_token sampleToken(const float* logits, int vocabSize, float temperature) {
+              if (temperature <= 0.01f) {
+                  int best = 0;
+                  for (int i = 1; i < vocabSize; i++) if (logits[i] > logits[best]) best = i;
+                  return (llama_token)best;
+              }
+              float maxLogit = *std::max_element(logits, logits + vocabSize);
+              std::vector<double> weights(vocabSize);
+              for (int i = 0; i < vocabSize; i++) weights[i] = std::exp(std::max(-80.0f, (logits[i] - maxLogit) / temperature));
+              static thread_local std::mt19937 rng(std::random_device{}());
+              std::discrete_distribution<int> dist(weights.begin(), weights.end());
+              return (llama_token)dist(rng);
+          }
+
+          extern "C" JNIEXPORT jlong JNICALL
+          Java_com_jarvisapp_LlamaBridge_loadModel(JNIEnv* env, jobject, jstring modelPath, jint contextSize, jint threads, jint batchSize, jint physicalBatchSize, jboolean flashAttention, jint kvCacheType) {
+              if (!modelPath) return 0;
+              const char* path = env->GetStringUTFChars(modelPath, nullptr);
+              if (!path) return 0;
+              llama_backend_init();
+              auto* state = new LlamaState();
+              state->contextSize = 8192;
+              llama_model_params mp = llama_model_default_params();
+              mp.n_gpu_layers = 999;
+              state->model = llama_model_load_from_file(path, mp);
+              env->ReleaseStringUTFChars(modelPath, path);
+              if (!state->model) { delete state; return 0; }
+              state->vocab = llama_model_get_vocab(state->model);
+              if (!state->vocab) { llama_model_free(state->model); delete state; return 0; }
+              llama_context_params cp = llama_context_default_params();
+              cp.n_ctx = state->contextSize;
+              cp.n_batch = 512;
+              cp.n_ubatch = 512;
+              cp.n_threads = threads;
+              cp.n_threads_batch = threads;
+              cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
+              state->ctx = llama_init_from_model(state->model, cp);
+              if (!state->ctx) { llama_model_free(state->model); delete state; return 0; }
+              return reinterpret_cast<jlong>(state);
+          }
+
+          extern "C" JNIEXPORT void JNICALL
+          Java_com_jarvisapp_LlamaBridge_stopGeneration(JNIEnv*, jobject, jlong statePtr) {
+              auto* state = reinterpret_cast<LlamaState*>(statePtr);
+              if (state) state->stopRequested.store(true);
+          }
+
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_jarvisapp_LlamaBridge_generateResponse(JNIEnv* env, jobject, jlong statePtr, jstring prompt, jint maxTokens, jfloat temperature, jboolean thinkingEnabled, jobject callback) {
+              auto* state = reinterpret_cast<LlamaState*>(statePtr);
+              if (!state || !state->model || !state->ctx || !state->vocab) return env->NewStringUTF("Model not loaded.");
+              state->stopRequested.store(false);
+              if (!prompt) return env->NewStringUTF("Empty prompt.");
+
+              jclass cbClass = nullptr;
+              jmethodID onToken = nullptr;
+              if (callback) {
+                  cbClass = env->GetObjectClass(callback);
+                  if (cbClass) onToken = env->GetMethodID(cbClass, "onToken", "(Ljava/lang/String;)V");
+                  if (env->ExceptionCheck()) { env->ExceptionClear(); onToken = nullptr; }
+              }
+
+              const char* chars = env->GetStringUTFChars(prompt, nullptr);
+              if (!chars) { if (cbClass) env->DeleteLocalRef(cbClass); return env->NewStringUTF("Invalid prompt."); }
+              std::string userPrompt(chars);
+              env->ReleaseStringUTFChars(prompt, chars);
+
+              const std::string sysPrompt = thinkingEnabled
+                  ? "You are JARVIS. Think carefully before answering. Give a clear final answer."
+                  : "You are JARVIS. Answer directly and accurately. Do not explain reasoning.";
+
+              std::string formatted = "<|im_start|>system\n" + sysPrompt + "<|im_end|>\n<|im_start|>user\n" + userPrompt + "<|im_end|>\n<|im_start|>assistant\n";
+
+              std::vector<llama_token> tokens(formatted.size() + 64);
+              int nTokens = llama_tokenize(state->vocab, formatted.c_str(), (int32_t)formatted.size(), tokens.data(), (int32_t)tokens.size(), true, true);
+              if (nTokens < 0) {
+                  tokens.resize((size_t)(-nTokens));
+                  nTokens = llama_tokenize(state->vocab, formatted.c_str(), (int32_t)formatted.size(), tokens.data(), (int32_t)tokens.size(), true, true);
+              }
+              if (nTokens <= 0) { if (cbClass) env->DeleteLocalRef(cbClass); return env->NewStringUTF("Tokenization failed."); }
+              tokens.resize((size_t)nTokens);
+
+              int limit = state->contextSize - 32;
+              if (nTokens > limit) { tokens.erase(tokens.begin(), tokens.begin() + (nTokens - limit)); nTokens = (int)tokens.size(); }
+
+              llama_memory_clear(llama_get_memory(state->ctx), true);
+              llama_batch batch = llama_batch_init(nTokens, 0, 1);
+              batch.n_tokens = nTokens;
+              for (int i = 0; i < nTokens; i++) {
+                  batch.token[i] = tokens[i];
+                  batch.pos[i] = i;
+                  batch.n_seq_id[i] = 1;
+                  batch.seq_id[i][0] = 0;
+                  batch.logits[i] = (i == nTokens - 1);
+              }
+              if (llama_decode(state->ctx, batch) != 0) { llama_batch_free(batch); if (cbClass) env->DeleteLocalRef(cbClass); return env->NewStringUTF("Decode failed."); }
+              llama_batch_free(batch);
+
+              int vocabSize = llama_vocab_n_tokens(state->vocab);
+              int position = nTokens;
+              int limitTokens = std::max(16, std::min(1024, (int)maxTokens));
+              float temp = std::max(0.0f, std::min(1.5f, (float)temperature));
+              std::string pendingUtf8;
+
+              llama_batch nextBatch = llama_batch_init(1, 0, 1);
+              for (int i = 0; i < limitTokens; i++) {
+                  if (state->stopRequested.load()) break;
+                  const float* logits = llama_get_logits_ith(state->ctx, -1);
+                  if (!logits) break;
+                  llama_token token = sampleToken(logits, vocabSize, temp);
+                  if (token == llama_vocab_eos(state->vocab) || token == llama_vocab_eot(state->vocab)) break;
+                  char buffer[1024];
+                  int pieceLen = llama_token_to_piece(state->vocab, token, buffer, sizeof(buffer), 0, true);
+                  if (pieceLen > 0 && callback && onToken) {
+                      jstring chunk = env->NewStringUTF(std::string(buffer, pieceLen).c_str());
+                      if (chunk) { env->CallVoidMethod(callback, onToken, chunk); env->DeleteLocalRef(chunk); }
+                  }
+                  nextBatch.n_tokens = 1;
+                  nextBatch.token[0] = token;
+                  nextBatch.pos[0] = position;
+                  nextBatch.n_seq_id[0] = 1;
+                  nextBatch.seq_id[0][0] = 0;
+                  nextBatch.logits[0] = true;
+                  if (llama_decode(state->ctx, nextBatch) != 0) break;
+                  position++;
+                  if (position >= state->contextSize - 1) break;
+              }
+              llama_batch_free(nextBatch);
+              if (cbClass) env->DeleteLocalRef(cbClass);
+              return env->NewStringUTF("");
+          }
+
+          extern "C" JNIEXPORT void JNICALL
+          Java_com_jarvisapp_LlamaBridge_freeModel(JNIEnv*, jobject, jlong statePtr) {
+              auto* state = reinterpret_cast<LlamaState*>(statePtr);
+              if (!state) return;
+              if (state->ctx) llama_free(state->ctx);
+              if (state->model) llama_model_free(state->model);
+              delete state;
+          }
+          EOF
+
+          cat > app/src/main/cpp/whisper_jni.cpp <<'EOF'
+          #include <jni.h>
+          #include <string>
+          #include <android/log.h>
+          #include "whisper.h"
+
+          struct WhisperContext { struct whisper_context* ctx = nullptr; };
+
+          extern "C" JNIEXPORT jlong JNICALL
+          Java_com_jarvisapp_WhisperBridge_nativeInitContext(JNIEnv* env, jobject, jstring modelPath) {
+              const char* path = env->GetStringUTFChars(modelPath, nullptr);
+              if (!path) return 0;
+              auto* state = new WhisperContext();
+              state->ctx = whisper_init_from_file_with_params(path, whisper_context_default_params());
+              env->ReleaseStringUTFChars(modelPath, path);
+              if (!state->ctx) { delete state; return 0; }
+              return reinterpret_cast<jlong>(state);
+          }
+
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_jarvisapp_WhisperBridge_nativeTranscribe(JNIEnv* env, jobject, jlong ctxPtr, jfloatArray audioData) {
+              auto* state = reinterpret_cast<WhisperContext*>(ctxPtr);
+              if (!state || !state->ctx) return env->NewStringUTF("");
+              jsize length = env->GetArrayLength(audioData);
+              jfloat* data = env->GetFloatArrayElements(audioData, nullptr);
+              if (!data) return env->NewStringUTF("");
+              whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+              params.print_realtime = false;
+              params.print_progress = false;
+              params.n_threads = 4;
+              int result = whisper_full(state->ctx, params, data, length);
+              env->ReleaseFloatArrayElements(audioData, data, JNI_ABORT);
+              if (result != 0) return env->NewStringUTF("");
+              std::string output;
+              int segs = whisper_full_n_segments(state->ctx);
+              for (int i = 0; i < segs; i++) {
+                  const char* txt = whisper_full_get_segment_text(state->ctx, i);
+                  if (txt) output += txt;
+              }
+              return env->NewStringUTF(output.c_str());
+          }
+
+          extern "C" JNIEXPORT void JNICALL
+          Java_com_jarvisapp_WhisperBridge_nativeFreeContext(JNIEnv*, jobject, jlong ctxPtr) {
+              auto* state = reinterpret_cast<WhisperContext*>(ctxPtr);
+              if (!state) return;
+              if (state->ctx) whisper_free(state->ctx);
+              delete state;
+          }
+          EOF
+          echo "C++ files created"
+
+      - name: Create Kotlin bridges + controller + DJ engine + service
+        run: |
+          cat > app/src/main/java/com/jarvisapp/LlamaBridge.kt <<'EOF'
+          package com.jarvisapp
+
+          interface TokenCallback { fun onToken(token: String) }
+
+          class LlamaBridge {
+              companion object { init { System.loadLibrary("jarvis") } }
+              external fun loadModel(modelPath: String, contextSize: Int, threads: Int, batchSize: Int, physicalBatchSize: Int, flashAttention: Boolean, kvCacheType: Int): Long
+              external fun generateResponse(statePtr: Long, prompt: String, maxTokens: Int, temperature: Float, thinkingEnabled: Boolean, callback: TokenCallback): String
+              external fun stopGeneration(statePtr: Long)
+              external fun freeModel(statePtr: Long)
+          }
+          EOF
+
+          cat > app/src/main/java/com/jarvisapp/WhisperBridge.kt <<'EOF'
+          package com.jarvisapp
+
+          import java.io.File
+
+          class WhisperBridge {
+              companion object { init { System.loadLibrary("whisper_jni") } }
+              private var ctxPtr: Long = 0L
+              private var loadedModel: File? = null
+
+              external fun nativeInitContext(modelPath: String): Long
+              external fun nativeTranscribe(ctxPtr: Long, audioData: FloatArray): String
+              external fun nativeFreeContext(ctxPtr: Long)
+
+              fun loadWhisperModel(file: File): Boolean {
+                  if (ctxPtr != 0L) try { nativeFreeContext(ctxPtr) } catch (_: Exception) {}
+                  ctxPtr = nativeInitContext(file.absolutePath)
+                  loadedModel = file
+                  return ctxPtr != 0L
+              }
+              fun isReady(): Boolean = ctxPtr != 0L && loadedModel?.exists() == true
+              fun transcribe(audioFile: File): String = ""
+              fun release() {
+                  if (ctxPtr != 0L) try { nativeFreeContext(ctxPtr) } catch (_: Exception) {}
+                  ctxPtr = 0L; loadedModel = null
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/jarvisapp/AiController.kt <<'EOF'
+          package com.jarvisapp
+
+          import kotlinx.coroutines.*
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import okhttp3.MediaType.Companion.toMediaType
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
+          import okhttp3.RequestBody.Companion.toRequestBody
+          import org.json.JSONObject
+          import java.util.concurrent.TimeUnit
+
+          data class ApiKeyEntry(val key: String, val model: String, val url: String)
+          enum class ConnectionState { DISCONNECTED, CONNECTING, CONNECTED }
+          data class ApiResult(val success: Boolean, val content: String, val error: String? = null)
+
+          object AiController {
+              val connection = MutableStateFlow(ConnectionState.DISCONNECTED)
+              private val client = OkHttpClient.Builder()
+                  .connectTimeout(20, TimeUnit.SECONDS)
+                  .readTimeout(90, TimeUnit.SECONDS)
+                  .retryOnConnectionFailure(true)
+                  .build()
+
+              suspend fun verifyApiKey(key: ApiKeyEntry): Boolean = withContext(Dispatchers.IO) {
+                  connection.value = ConnectionState.CONNECTING
+                  try {
+                      val json = JSONObject()
+                      json.put("model", key.model)
+                      json.put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
+                      json.put("max_tokens", 1)
+                      val request = Request.Builder().url(key.url)
+                          .addHeader("Authorization", "Bearer ${key.key}")
+                          .addHeader("Content-Type", "application/json")
+                          .post(json.toString().toRequestBody("application/json".toMediaType()))
+                          .build()
+                      client.newCall(request).execute().use { r ->
+                          val ok = r.isSuccessful
+                          connection.value = if (ok) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED
+                          ok
+                      }
+                  } catch (e: Exception) {
+                      connection.value = ConnectionState.DISCONNECTED
+                      false
+                  }
+              }
+
+              suspend fun sendChat(key: ApiKeyEntry, sys: String, user: String, maxTokens: Int = 512, temperature: Float = 0.3f): ApiResult = withContext(Dispatchers.IO) {
+                  try {
+                      val body = JSONObject()
+                      body.put("model", key.model)
+                      val msgs = org.json.JSONArray()
+                      msgs.put(JSONObject().put("role", "system").put("content", sys))
+                      msgs.put(JSONObject().put("role", "user").put("content", user))
+                      body.put("messages", msgs)
+                      body.put("max_tokens", maxTokens)
+                      body.put("temperature", temperature)
+                      val req = Request.Builder().url(key.url)
+                          .addHeader("Authorization", "Bearer ${key.key}")
+                          .addHeader("Content-Type", "application/json")
+                          .post(body.toString().toRequestBody("application/json".toMediaType()))
+                          .build()
+                      client.newCall(req).execute().use { resp ->
+                          val raw = resp.body?.string()
+                          if (!resp.isSuccessful) return@withContext ApiResult(false, "", "HTTP ${resp.code}: ${raw?.take(200) ?: "unknown"}")
+                          if (raw.isNullOrBlank()) return@withContext ApiResult(false, "", "Empty response")
+                          try {
+                              val json = JSONObject(raw)
+                              val choices = json.optJSONArray("choices")
+                              if (choices == null || choices.length() == 0) return@withContext ApiResult(false, "", "No choices")
+                              val content = choices.getJSONObject(0).optJSONObject("message")?.optString("content") ?: ""
+                              ApiResult(content.isNotBlank(), content, if (content.isBlank()) "Empty content" else null)
+                          } catch (e: Exception) { ApiResult(false, "", "Parse error: ${e.message}") }
+                      }
+                  } catch (e: Exception) { ApiResult(false, "", e.message ?: "Network error") }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/jarvisapp/DjAudioEngine.kt <<'EOF'
+          package com.jarvisapp
+
+          import android.content.Context
+          import android.media.AudioAttributes
+          import android.media.AudioFormat
+          import android.media.AudioManager
+          import android.media.AudioTrack
+          import android.media.MediaCodec
+          import android.media.MediaExtractor
+          import android.media.MediaFormat
+          import kotlinx.coroutines.*
+          import java.io.File
+          import java.nio.ByteBuffer
+          import java.nio.ByteOrder
+          import kotlin.math.abs
+          import kotlin.math.cos
+          import kotlin.math.sin
+
+          class DjAudioEngine(private val context: Context, private val onAmplitude: (Float) -> Unit = {}) {
+              var isRunning: Boolean = false; private set
+              var sampleRate: Int = 44100; private set
+              @Volatile var crossfade: Float = 0.5f
+              @Volatile var deckAVolume: Float = 1f
+              @Volatile var deckBVolume: Float = 1f
+              @Volatile var deckAPlaying: Boolean = false
+              @Volatile var deckBPlaying: Boolean = false
+              private var deckA: FloatArray? = null
+              private var deckB: FloatArray? = null
+              private var posA: Int = 0
+              private var posB: Int = 0
+              private var track: AudioTrack? = null
+              private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+              private var mixerJob: Job? = null
+
+              suspend fun loadDeckA(file: File) = withContext(Dispatchers.IO) { deckA = decodeToPcm(file); posA = 0 }
+              suspend fun loadDeckB(file: File) = withContext(Dispatchers.IO) { deckB = decodeToPcm(file); posB = 0 }
+
+              fun start() {
+                  if (isRunning) return
+                  val minBuf = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                  val bufferSize = maxOf(minBuf, 4096) * 2
+                  val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+                  val fmt = AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+                  track = AudioTrack(attrs, fmt, bufferSize, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE)
+                  track?.play()
+                  isRunning = true
+                  mixerJob?.cancel()
+                  mixerJob = scope.launch {
+                      val buf = ShortArray(1024)
+                      while (isActive) {
+                          val a = deckA; val b = deckB
+                          val c = crossfade
+                          val gainA = cos(c * (Math.PI / 2)).toFloat() * deckAVolume
+                          val gainB = sin(c * (Math.PI / 2)).toFloat() * deckBVolume
+                          var peak = 0f
+                          for (i in buf.indices) {
+                              var s = 0f
+                              if (deckAPlaying && a != null && posA + i < a.size) { val v = a[posA + i] * gainA; s += v; if (abs(v) > peak) peak = abs(v) }
+                              if (deckBPlaying && b != null && posB + i < b.size) { val v = b[posB + i] * gainB; s += v; if (abs(v) > peak) peak = abs(v) }
+                              buf[i] = (s.coerceIn(-1f, 1f) * 32767).toInt().toShort()
+                          }
+                          if (deckAPlaying) posA += buf.size
+                          if (deckBPlaying) posB += buf.size
+                          try { track?.write(buf, 0, buf.size) } catch (_: Exception) {}
+                          onAmplitude(peak)
+                          if ((!deckAPlaying || a == null || posA >= a.size) && (!deckBPlaying || b == null || posB >= b.size)) delay(50)
+                      }
+                  }
+              }
+              fun release() { mixerJob?.cancel(); try { track?.stop() } catch (_: Exception) {}; try { track?.release() } catch (_: Exception) {}; scope.cancel() }
+
+              private fun decodeToPcm(file: File): FloatArray {
+                  try {
+                      val extractor = MediaExtractor()
+                      extractor.setDataSource(file.absolutePath)
+                      var trackIdx = -1; var format: MediaFormat? = null
+                      for (i in 0 until extractor.trackCount) {
+                          val f = extractor.getTrackFormat(i)
+                          val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                          if (mime.startsWith("audio/")) { trackIdx = i; format = f; break }
+                      }
+                      if (trackIdx < 0 || format == null) { extractor.release(); return FloatArray(0) }
+                      extractor.selectTrack(trackIdx)
+                      val mime = format.getString(MediaFormat.KEY_MIME)!!
+                      val sr = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                      val ch = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                      this.sampleRate = sr
+                      val codec = MediaCodec.createDecoderByType(mime)
+                      codec.configure(format, null, null, 0); codec.start()
+                      val pcm = java.io.ByteArrayOutputStream()
+                      val info = MediaCodec.BufferInfo()
+                      var eos = false
+                      while (!eos) {
+                          val inIdx = codec.dequeueInputBuffer(10000)
+                          if (inIdx >= 0) {
+                              val buf = codec.getInputBuffer(inIdx)
+                              if (buf != null) {
+                                  val size = extractor.readSampleData(buf, 0)
+                                  if (size < 0) { codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eos = true }
+                                  else { codec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, 0); extractor.advance() }
+                              }
+                          }
+                          val outIdx = codec.dequeueOutputBuffer(info, 10000)
+                          if (outIdx >= 0) {
+                              val buf = codec.getOutputBuffer(outIdx)
+                              if (buf != null && info.size > 0) { val chunk = ByteArray(info.size); buf.position(info.offset); buf.get(chunk); pcm.write(chunk) }
+                              codec.releaseOutputBuffer(outIdx, false)
+                              if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) eos = true
+                          }
+                      }
+                      codec.stop(); codec.release(); extractor.release()
+                      val bytes = pcm.toByteArray()
+                      val shorts = ShortArray(bytes.size / 2)
+                      ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+                      val mono = FloatArray(shorts.size / ch)
+                      for (i in mono.indices) { var sum = 0f; for (c in 0 until ch) sum += shorts[i * ch + c] / 32768f; mono[i] = sum / ch }
+                      return mono
+                  } catch (e: Exception) { return FloatArray(0) }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/jarvisapp/JarvisForegroundService.kt <<'EOF'
+          package com.jarvisapp
+
+          import android.app.*
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import android.os.IBinder
+          import android.speech.tts.TextToSpeech
+          import androidx.core.app.NotificationCompat
+          import java.util.Locale
+
+          class JarvisForegroundService : Service(), TextToSpeech.OnInitListener {
+              private var tts: TextToSpeech? = null
+              private var text = ""
+              private var muted = false
+
+              override fun onCreate() { super.onCreate(); tts = TextToSpeech(this, this); createChannel() }
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  when (intent?.action) {
+                      "SPEAK" -> speak()
+                      "MUTE" -> mute()
+                      else -> {
+                          text = intent?.getStringExtra("text") ?: ""
+                          if (!muted) speak()
+                          startForeground(1, build("JARVIS", text))
+                      }
+                  }
+                  return START_NOT_STICKY
+              }
+              private fun speak() { if (text.isBlank()) return; tts?.language = Locale.getDefault(); tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "j"); muted = false }
+              private fun mute() { tts?.stop(); muted = true }
+              private fun build(title: String, text: String): Notification {
+                  val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                  val speak = PendingIntent.getService(this, 1, Intent(this, JarvisForegroundService::class.java).apply { action = "SPEAK" }, PendingIntent.FLAG_IMMUTABLE)
+                  val mute = PendingIntent.getService(this, 2, Intent(this, JarvisForegroundService::class.java).apply { action = "MUTE" }, PendingIntent.FLAG_IMMUTABLE)
+                  return NotificationCompat.Builder(this, "JARVIS_CHANNEL").setContentTitle(title).setContentText(text)
+                      .setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(open)
+                      .addAction(0, "Speak", speak).addAction(0, "Mute", mute)
+                      .setOngoing(true).setPriority(NotificationCompat.PRIORITY_LOW).build()
+              }
+              private fun createChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val ch = NotificationChannel("JARVIS_CHANNEL", "JARVIS Alerts", NotificationManager.IMPORTANCE_LOW)
+                      (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+                  }
+              }
+              override fun onBind(intent: Intent?): IBinder? = null
+              override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault() }
+              override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
+          }
+          EOF
+          echo "Kotlin bridges created"
+
+      - name: Create DJ screen
+        run: |
+          cat > app/src/main/java/com/jarvisapp/JarvisDjScreen.kt <<'EOF'
+          package com.jarvisapp
+
+          import android.Manifest
+          import android.content.ContentUris
+          import android.content.Context
+          import android.content.pm.PackageManager
+          import android.net.Uri
+          import android.provider.MediaStore
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.core.content.ContextCompat
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import java.io.File
+
+          private val DJ_GOLD = Color(0xFFD4AF37)
+          private val DJ_DARK = Color(0xFF0F0A06)
+          private val DJ_PANEL = Color(0xFF1F1812)
+          private val DJ_BRONZE = Color(0xFF8B6914)
+          private val DJ_BLUE = Color(0xFF3B82F6)
+
+          data class TrackInfo(val id: Long, val title: String, val artist: String, val uri: Uri)
+          data class DjMessage(val sender: String, val text: String, val isUser: Boolean)
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun JarvisDjScreen(onBack: () -> Unit, apiKey: ApiKeyEntry?, context: Context) {
+              val scope = rememberCoroutineScope()
+              val engine = remember { DjAudioEngine(context) }
+              LaunchedEffect(Unit) { engine.start() }
+              DisposableEffect(Unit) { onDispose { engine.release() } }
+
+              var library by remember { mutableStateOf(listOf<TrackInfo>()) }
+              var showLib by remember { mutableStateOf(false) }
+              var trackA by remember { mutableStateOf<TrackInfo?>(null) }
+              var trackB by remember { mutableStateOf<TrackInfo?>(null) }
+              var playingA by remember { mutableStateOf(false) }
+              var playingB by remember { mutableStateOf(false) }
+              var cross by remember { mutableFloatStateOf(0.5f) }
+              var command by remember { mutableStateOf("") }
+              val messages = remember { mutableStateListOf<DjMessage>() }
+              var thinking by remember { mutableStateOf(false) }
+
+              LaunchedEffect(cross) { engine.crossfade = cross }
+              LaunchedEffect(playingA) { engine.deckAPlaying = playingA }
+              LaunchedEffect(playingB) { engine.deckBPlaying = playingB }
+
+              LaunchedEffect(Unit) { messages.add(DjMessage("DJ", "DJ online.", false)) }
+
+              val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+                  if (grants.values.all { it }) scope.launch { library = scanLibrary(context) }
+              }
+              fun ensurePerms() {
+                  val perms = if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                  val granted = perms.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+                  if (granted) scope.launch { library = scanLibrary(context) } else permLauncher.launch(perms)
+              }
+
+              fun sendCommand(cmd: String) {
+                  messages.add(DjMessage("You", cmd, true))
+                  command = ""; thinking = true
+                  scope.launch {
+                      try {
+                          val reply = if (apiKey != null) {
+                              val r = AiController.sendChat(apiKey, "You are JARVIS DJ, a professional club DJ. Answer with concrete DJ decisions.", cmd, 400, 0.5f)
+                              if (r.success) r.content else "API error: ${r.error}"
+                          } else "No API key."
+                          messages.add(DjMessage("DJ", reply, false))
+                      } catch (e: Exception) { messages.add(DjMessage("DJ", "Error: ${e.message}", false)) }
+                      finally { thinking = false }
+                  }
+              }
+
+              Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DJ_DARK, Color(0xFF0A0603), DJ_PANEL)))) {
+                  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                      Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                          IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back", tint = DJ_GOLD) }
+                          Text("JARVIS DJ", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = DJ_GOLD)
+                          Spacer(Modifier.weight(1f))
+                          IconButton(onClick = { ensurePerms(); showLib = true }) { Icon(Icons.Default.LibraryMusic, "Library", tint = DJ_GOLD) }
+                      }
+
+                      Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          DeckColumn("DECK A", trackA, playingA, DJ_GOLD, 1f, { }, { if (trackA == null) { ensurePerms(); showLib = true } else playingA = !playingA }, { ensurePerms(); showLib = true })
+                          Column(Modifier.width(60.dp).background(DJ_PANEL, RoundedCornerShape(12.dp)).border(1.dp, DJ_BRONZE, RoundedCornerShape(12.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                              Text("MIXER", color = DJ_BRONZE, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                              Spacer(Modifier.height(8.dp))
+                              Text("FADER", color = DJ_BRONZE, fontSize = 8.sp)
+                              Slider(value = cross, onValueChange = { cross = it }, modifier = Modifier.height(20.dp))
+                          }
+                          DeckColumn("DECK B", trackB, playingB, DJ_BLUE, 1f, { }, { if (trackB == null) { ensurePerms(); showLib = true } else playingB = !playingB }, { ensurePerms(); showLib = true })
+                      }
+
+                      Column(Modifier.fillMaxWidth().background(Color(0xFF141414), RoundedCornerShape(20.dp)).padding(12.dp)) {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Box(Modifier.size(8.dp).background(Color(0xFF00FF88), CircleShape))
+                              Spacer(Modifier.width(6.dp))
+                              Text("DJ Console", color = DJ_GOLD, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                              Spacer(Modifier.weight(1f))
+                              if (thinking) { CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = DJ_GOLD) }
+                          }
+                          Spacer(Modifier.height(6.dp))
+                          LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
+                              items(messages) { m ->
+                                  Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = if (m.isUser) Arrangement.End else Arrangement.Start) {
+                                      Box(Modifier.background(if (m.isUser) Color(0xFF1E3A5F) else Color(0xFF1A1A1A), RoundedCornerShape(10.dp)).padding(8.dp)) {
+                                          Text(m.text, color = Color.White, fontSize = 11.sp)
+                                      }
+                                  }
+                              }
+                          }
+                          Spacer(Modifier.height(6.dp))
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              OutlinedTextField(value = command, onValueChange = { command = it }, modifier = Modifier.weight(1f), placeholder = { Text("Ask DJ...", color = Color.Gray) }, shape = RoundedCornerShape(20.dp))
+                              IconButton(onClick = { if (command.isNotBlank() && !thinking) sendCommand(command) }, enabled = command.isNotBlank() && !thinking) {
+                                  Icon(Icons.Default.Send, "Send", tint = DJ_GOLD)
+                              }
+                          }
+                      }
+                  }
+
+                  if (showLib) {
+                      ModalBottomSheet(onDismissRequest = { showLib = false }, containerColor = DJ_PANEL) {
+                          Column(Modifier.fillMaxWidth().heightIn(max = 400.dp).padding(16.dp)) {
+                              Text("Music Library", color = DJ_GOLD, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                              if (library.isEmpty()) Text("No tracks found.", color = Color.Gray)
+                              else LazyColumn {
+                                  items(library) { t ->
+                                      Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                          Column(Modifier.weight(1f)) { Text(t.title, color = Color.White); Text(t.artist, color = Color.Gray, fontSize = 12.sp) }
+                                          TextButton(onClick = { trackA = t; showLib = false; playingA = true; scope.launch { engine.loadDeckA(fileFromUri(context, t.uri)); engine.deckAPlaying = true } }) { Text("A", color = DJ_GOLD) }
+                                          TextButton(onClick = { trackB = t; showLib = false; playingB = true; scope.launch { engine.loadDeckB(fileFromUri(context, t.uri)); engine.deckBPlaying = true } }) { Text("B", color = DJ_BLUE) }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun DeckColumn(label: String, track: TrackInfo?, playing: Boolean, accent: Color, vol: Float, onVol: (Float) -> Unit, onPlayPause: () -> Unit, onLoad: () -> Unit) {
+              Column(Modifier.weight(1f).background(DJ_PANEL, RoundedCornerShape(16.dp)).border(2.dp, accent, RoundedCornerShape(16.dp)).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                  Text(label, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                  Spacer(Modifier.height(6.dp))
+                  Box(Modifier.size(100.dp).clip(CircleShape).background(Color.Black).border(3.dp, accent, CircleShape), contentAlignment = Alignment.Center) {
+                      Box(Modifier.size(18.dp).background(accent, CircleShape))
+                  }
+                  Spacer(Modifier.height(6.dp))
+                  Text(track?.title ?: "No track", color = Color.White, fontSize = 10.sp, maxLines = 1)
+                  Spacer(Modifier.height(6.dp))
+                  Row {
+                      IconButton(onClick = onPlayPause, modifier = Modifier.size(34.dp)) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play", tint = accent) }
+                      IconButton(onClick = onLoad, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.FolderOpen, "Load", tint = accent) }
+                  }
+              }
+          }
+
+          private suspend fun scanLibrary(context: Context): List<TrackInfo> = withContext(Dispatchers.IO) {
+              val list = mutableListOf<TrackInfo>()
+              val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+              context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection, null, null, null)?.use { c ->
+                  val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                  val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                  val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                  while (c.moveToNext()) {
+                      val id = c.getLong(idCol)
+                      list.add(TrackInfo(id, c.getString(titleCol) ?: "Unknown", c.getString(artistCol) ?: "Unknown", ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)))
+                  }
+              }
+              list
+          }
+
+          private fun fileFromUri(context: Context, uri: Uri): File {
+              val file = File(context.cacheDir, "dj_track_${System.currentTimeMillis()}.tmp")
+              context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
+              return file
+          }
+          EOF
+          echo "DJ screen created"
+
+      - name: Create MainActivity
+        run: |
+          cat > app/src/main/java/com/jarvisapp/MainActivity.kt <<'EOF'
+          package com.jarvisapp
+
+          import android.Manifest
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import android.content.Intent
+          import android.media.MediaPlayer
+          import android.os.Bundle
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.widget.Toast
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.CornerRadius
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+          import org.json.JSONObject
+          import java.util.Locale
+          import java.util.UUID
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF6366F1))) {
+                          JarvisApp()
+                      }
+                  }
+              }
+          }
+
+          data class ChatMessage(val text: String, val isUser: Boolean, val id: String = UUID.randomUUID().toString())
+          val RINGTONE_NAMES = listOf("Wolf Signal", "Quantum Pulse", "Royal Chime", "Cybernetic", "Nightfall", "Thunder Call", "Crystal Echo", "Jarvis Signature")
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun JarvisApp() {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              val prefs = remember { context.getSharedPreferences("jarvis_api_prefs", Context.MODE_PRIVATE) }
+
+              var savedKeys by remember { mutableStateOf(listOf<ApiKeyEntry>()) }
+              var activeKeyIndex by remember { mutableIntStateOf(-1) }
+              val connState by AiController.connection.collectAsState()
+
+              LaunchedEffect(Unit) {
+                  val raw = prefs.getString("keys_json", null) ?: return@LaunchedEffect
+                  try {
+                      val arr = org.json.JSONArray(raw)
+                      val list = mutableListOf<ApiKeyEntry>()
+                      for (i in 0 until arr.length()) {
+                          val o = arr.getJSONObject(i)
+                          list.add(ApiKeyEntry(o.optString("key"), o.optString("model", "gpt-3.5-turbo"), o.optString("url", "https://api.openai.com/v1/chat/completions")))
+                      }
+                      savedKeys = list
+                      activeKeyIndex = prefs.getInt("active_index", -1)
+                      if (activeKeyIndex in savedKeys.indices) AiController.verifyApiKey(savedKeys[activeKeyIndex])
+                  } catch (_: Exception) {}
+              }
+
+              fun persist(list: List<ApiKeyEntry>, idx: Int) {
+                  val arr = org.json.JSONArray()
+                  list.forEach { arr.put(JSONObject().put("key", it.key).put("model", it.model).put("url", it.url)) }
+                  prefs.edit().putString("keys_json", arr.toString()).putInt("active_index", idx).apply()
+              }
+
+              var showDj by remember { mutableStateOf(false) }
+              var showKeys by remember { mutableStateOf(false) }
+              var showTones by remember { mutableStateOf(false) }
+              var input by remember { mutableStateOf("") }
+              var busy by remember { mutableStateOf(false) }
+              var isRecording by remember { mutableStateOf(false) }
+              var amplitude by remember { mutableFloatStateOf(0f) }
+              var speakingId by remember { mutableStateOf<String?>(null) }
+              var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
+              var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+              var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+              var selectedTone by remember { mutableIntStateOf(1) }
+              var playingToneId by remember { mutableIntStateOf(-1) }
+              val chat = remember { mutableStateListOf<ChatMessage>() }
+
+              LaunchedEffect(isRecording) {
+                  while (isRecording) { amplitude = (0.3f + 0.7f * kotlin.random.Random.nextFloat()).coerceIn(0.1f, 1f); delay(80) }
+                  amplitude = 0f
+              }
+
+              DisposableEffect(Unit) {
+                  onDispose { textToSpeech?.shutdown(); mediaPlayer?.release(); speechRecognizer?.destroy() }
+              }
+
+              fun playTone(index: Int) {
+                  try {
+                      mediaPlayer?.release()
+                      val resId = when (index) { 1 -> R.raw.ringtone_1; 2 -> R.raw.ringtone_2; 3 -> R.raw.ringtone_3; 4 -> R.raw.ringtone_4; 5 -> R.raw.ringtone_5; 6 -> R.raw.ringtone_6; 7 -> R.raw.ringtone_7; else -> R.raw.ringtone_8 }
+                      val mp = MediaPlayer.create(context, resId); mp?.start()
+                      scope.launch { delay(3000); try { mp?.stop(); mp?.release() } catch (_: Exception) {} }
+                      mediaPlayer = mp
+                  } catch (_: Exception) {}
+              }
+
+              fun startListening() {
+                  try {
+                      val sr = SpeechRecognizer.createSpeechRecognizer(context)
+                      sr.setRecognitionListener(object : RecognitionListener {
+                          override fun onReadyForSpeech(params: Bundle?) { isRecording = true }
+                          override fun onBeginningOfSpeech() {}
+                          override fun onRmsChanged(rmsdB: Float) { amplitude = ((rmsdB + 2) / 12f).coerceIn(0.1f, 1f) }
+                          override fun onBufferReceived(buffer: ByteArray?) {}
+                          override fun onEndOfSpeech() { isRecording = false }
+                          override fun onError(error: Int) { isRecording = false; speechRecognizer?.destroy(); speechRecognizer = null }
+                          override fun onResults(results: Bundle?) {
+                              isRecording = false
+                              val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                              if (!list.isNullOrEmpty()) input = list[0]
+                              speechRecognizer?.destroy(); speechRecognizer = null
+                          }
+                          override fun onPartialResults(partialResults: Bundle?) {}
+                          override fun onEvent(eventType: Int, params: Bundle?) {}
+                      })
+                      speechRecognizer = sr
+                      val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                      intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                      sr.startListening(intent)
+                  } catch (_: Exception) {}
+              }
+
+              val audioPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) startListening() }
+
+              fun send() {
+                  val prompt = input.trim()
+                  if (prompt.isEmpty() || busy) return
+                  val key = if (activeKeyIndex in savedKeys.indices) savedKeys[activeKeyIndex] else null
+                  if (key == null) { chat.add(ChatMessage("Add an API key first.", false)); return }
+                  chat.add(ChatMessage(prompt, true)); input = ""; busy = true
+                  scope.launch {
+                      val r = AiController.sendChat(key, "You are JARVIS, a helpful assistant.", prompt)
+                      chat.add(ChatMessage(if (r.success) r.content else "Error: ${r.error}", false))
+                      playTone(selectedTone)
+                      busy = false
+                  }
+              }
+
+              if (showDj) { val key = if (activeKeyIndex in savedKeys.indices) savedKeys[activeKeyIndex] else null; JarvisDjScreen(onBack = { showDj = false }, apiKey = key, context = context); return }
+              if (showKeys) { ApiKeyScreen(savedKeys, activeKeyIndex, connState, onUpdate = { l, i -> savedKeys = l; activeKeyIndex = i; persist(l, i); if (i in l.indices) scope.launch { AiController.verifyApiKey(l[i]) } }, onBack = { showKeys = false }); return }
+              if (showTones) { TonesScreen(selectedTone, playingToneId, mediaPlayer, context, onToneSelected = { selectedTone = it }, onPlayToggle = { id, mp -> playingToneId = id; mediaPlayer = mp }, onBack = { showTones = false }); return }
+
+              Column(Modifier.fillMaxSize().background(Color.White)) {
+                  Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      Text("JARVIS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                      Spacer(Modifier.width(8.dp))
+                      Box(Modifier.size(9.dp).background(when (connState) { ConnectionState.CONNECTED -> Color(0xFF16A34A); ConnectionState.CONNECTING -> Color(0xFFF59E0B); else -> Color(0xFFDC2626) }, RoundedCornerShape(50)))
+                      Spacer(Modifier.weight(1f))
+                      IconButton(onClick = { showDj = true }) { Icon(Icons.Default.MusicNote, "DJ", tint = Color(0xFFD4AF37)) }
+                      IconButton(onClick = { showTones = true }) { Icon(Icons.Default.Notifications, "Tones") }
+                      IconButton(onClick = { showKeys = true }) { Icon(Icons.Default.Key, "Keys") }
+                  }
+                  HorizontalDivider()
+                  LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                      if (chat.isEmpty()) item { Text("Hello Boss. I am ready.", color = Color.Gray) }
+                      items(chat, key = { it.id }) { m ->
+                          Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.isUser) Alignment.End else Alignment.Start) {
+                              Box(Modifier.background(if (m.isUser) Color(0xFF6366F1) else Color(0xFFF3F4F6), RoundedCornerShape(18.dp)).padding(12.dp)) { Text(m.text, color = if (m.isUser) Color.White else Color.Black) }
+                              if (!m.isUser) {
+                                  Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                      val speaking = speakingId == m.id
+                                      IconButton(modifier = Modifier.size(24.dp), onClick = {
+                                          if (speaking) { textToSpeech?.stop(); speakingId = null }
+                                          else {
+                                              val tts = textToSpeech ?: TextToSpeech(context) { st -> if (st == TextToSpeech.SUCCESS) textToSpeech?.language = Locale.getDefault() }
+                                              textToSpeech = tts; tts.language = Locale.getDefault()
+                                              tts.speak(m.text, TextToSpeech.QUEUE_FLUSH, null, "m_${m.id}")
+                                              speakingId = m.id
+                                          }
+                                      }) { Icon(if (speaking) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "Speak", tint = Color.Gray, modifier = Modifier.size(14.dp)) }
+                                      IconButton(modifier = Modifier.size(24.dp), onClick = {
+                                          val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                          cb.setPrimaryClip(ClipData.newPlainText("JARVIS", m.text)); Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                      }) { Icon(Icons.Default.ContentCopy, "Copy", tint = Color.Gray, modifier = Modifier.size(14.dp)) }
+                                      IconButton(modifier = Modifier.size(24.dp), onClick = {
+                                          val s = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, m.text) }
+                                          context.startActivity(Intent.createChooser(s, "Share"))
+                                      }) { Icon(Icons.Default.Share, "Share", tint = Color.Gray, modifier = Modifier.size(14.dp)) }
+                                  }
+                              }
+                          }
+                      }
+                      if (isRecording) item { LiveWaveform(amplitude, Modifier.fillMaxWidth().height(60.dp).padding(vertical = 8.dp)) }
+                  }
+                  Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f), placeholder = { Text("Message JARVIS...") }, shape = RoundedCornerShape(25.dp), enabled = !busy)
+                      Spacer(Modifier.width(4.dp))
+                      IconButton(onClick = {
+                          if (isRecording) { speechRecognizer?.stopListening(); speechRecognizer?.destroy(); speechRecognizer = null; isRecording = false }
+                          else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) audioPerm.launch(Manifest.permission.RECORD_AUDIO)
+                          else startListening()
+                      }) { Icon(Icons.Default.Mic, "Voice", tint = if (isRecording) Color.Red else Color(0xFF6366F1)) }
+                      IconButton(onClick = { send() }, enabled = !busy && input.isNotBlank()) { Icon(Icons.Default.Send, "Send", tint = Color(0xFF6366F1)) }
+                  }
+              }
+          }
+
+          @Composable
+          fun LiveWaveform(amplitude: Float, modifier: Modifier = Modifier) {
+              Canvas(modifier = modifier) {
+                  val barCount = 24
+                  val barWidth = size.width / barCount * 0.6f
+                  val gap = (size.width - barWidth * barCount) / (barCount - 1).coerceAtLeast(1)
+                  for (i in 0 until barCount) {
+                      val center = size.height / 2f
+                      val variation = ((i % 3) + 1) / 4f
+                      val h = (size.height * amplitude * variation * 0.9f).coerceAtLeast(4f)
+                      val x = i * (barWidth + gap) + gap / 2
+                      drawRoundRect(color = Color(0xFF6366F1), topLeft = Offset(x, center - h / 2), size = Size(barWidth, h), cornerRadius = CornerRadius(barWidth / 2))
+                  }
+              }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun ApiKeyScreen(savedKeys: List<ApiKeyEntry>, activeIndex: Int, connState: ConnectionState, onUpdate: (List<ApiKeyEntry>, Int) -> Unit, onBack: () -> Unit) {
+              var newKey by remember { mutableStateOf("") }
+              var newModel by remember { mutableStateOf("gpt-3.5-turbo") }
+              var newUrl by remember { mutableStateOf("https://api.openai.com/v1/chat/completions") }
+              var showAdd by remember { mutableStateOf(false) }
+              var test by remember { mutableStateOf("") }
+              val scope = rememberCoroutineScope()
+              Column(Modifier.fillMaxSize().background(Color.White)) {
+                  Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") }
+                      Text("API Settings", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                  }
+                  HorizontalDivider()
+                  Column(Modifier.padding(16.dp)) {
+                      Text("Saved Keys", fontWeight = FontWeight.Bold)
+                      if (savedKeys.isEmpty()) Text("None saved.", color = Color.Gray)
+                      savedKeys.forEachIndexed { idx, e ->
+                          Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                              Box(Modifier.size(10.dp).background(if (idx == activeIndex) Color(0xFF16A34A) else Color.LightGray, RoundedCornerShape(50)))
+                              Spacer(Modifier.width(8.dp))
+                              Column(Modifier.weight(1f)) { Text("Key #${idx + 1}${if (idx == activeIndex) " (Active)" else ""}"); Text(e.key.take(8) + "••••", color = Color.Gray, fontSize = 12.sp) }
+                              TextButton(onClick = { onUpdate(savedKeys, idx) }) { Text("Use") }
+                              TextButton(onClick = { val l = savedKeys.toMutableList().also { it.removeAt(idx) }; onUpdate(l, if (idx == activeIndex) -1 else activeIndex) }) { Text("Del", color = Color.Red) }
+                          }
+                      }
+                      Spacer(Modifier.height(12.dp))
+                      Button(onClick = { showAdd = !showAdd }, modifier = Modifier.fillMaxWidth()) { Text(if (showAdd) "Cancel" else "Add Key") }
+                      if (showAdd) {
+                          OutlinedTextField(newKey, { newKey = it }, label = { Text("API Key") }, modifier = Modifier.fillMaxWidth())
+                          OutlinedTextField(newModel, { newModel = it }, label = { Text("Model") }, modifier = Modifier.fillMaxWidth())
+                          OutlinedTextField(newUrl, { newUrl = it }, label = { Text("URL") }, modifier = Modifier.fillMaxWidth())
+                          Button(onClick = { if (newKey.isNotBlank()) { val l = savedKeys + ApiKeyEntry(newKey, newModel, newUrl); onUpdate(l, l.size - 1); newKey = ""; showAdd = false } }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+                      }
+                      Spacer(Modifier.height(16.dp)); Divider(); Spacer(Modifier.height(12.dp))
+                      Text("Status: ${connState.name}", fontWeight = FontWeight.Bold)
+                      Spacer(Modifier.height(8.dp))
+                      Button(onClick = { if (activeIndex in savedKeys.indices) { test = "Testing..."; scope.launch { val ok = AiController.verifyApiKey(savedKeys[activeIndex]); test = if (ok) "Success" else "Failed" } } }, modifier = Modifier.fillMaxWidth()) { Text("Test Connection") }
+                      if (test.isNotEmpty()) Text(test, color = if (test.startsWith("Success")) Color(0xFF16A34A) else Color.Red)
+                  }
+              }
+          }
+
+          @Composable
+          fun TonesScreen(selectedTone: Int, playingToneId: Int, mediaPlayer: MediaPlayer?, context: Context, onToneSelected: (Int) -> Unit, onPlayToggle: (Int, MediaPlayer?) -> Unit, onBack: () -> Unit) {
+              Column(Modifier.fillMaxSize().background(Color.White)) {
+                  Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") }
+                      Text("JARVIS Tones", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                  }
+                  HorizontalDivider()
+                  Column(Modifier.padding(16.dp)) {
+                      for (i in 1..8) {
+                          Row(Modifier.fillMaxWidth().clickable { onToneSelected(i) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                              RadioButton(selected = selectedTone == i, onClick = { onToneSelected(i) })
+                              Text(RINGTONE_NAMES[i - 1], modifier = Modifier.weight(1f))
+                              IconButton(onClick = {
+                                  if (playingToneId == i) { mediaPlayer?.stop(); mediaPlayer?.release(); onPlayToggle(-1, null) }
+                                  else {
+                                      mediaPlayer?.stop(); mediaPlayer?.release()
+                                      val resId = when (i) { 1 -> R.raw.ringtone_1; 2 -> R.raw.ringtone_2; 3 -> R.raw.ringtone_3; 4 -> R.raw.ringtone_4; 5 -> R.raw.ringtone_5; 6 -> R.raw.ringtone_6; 7 -> R.raw.ringtone_7; else -> R.raw.ringtone_8 }
+                                      val mp = MediaPlayer.create(context, resId); mp?.start()
+                                      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ try { mp?.stop(); mp?.release() } catch (_: Exception) {}; onPlayToggle(-1, null) }, 3000)
+                                      onPlayToggle(i, mp)
+                                  }
+                              }) { Icon(if (playingToneId == i) Icons.Default.Pause else Icons.Default.PlayArrow, null) }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+          echo "MainActivity created"
+
+      - name: Build
+        run: |
+          gradle wrapper --gradle-version 8.2 --distribution-type bin
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JARVIS-Stage-3-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: warn
